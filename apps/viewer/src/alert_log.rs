@@ -70,6 +70,8 @@ impl AlertLog {
             latency,
             acknowledged: false,
             popup_dismissed: false,
+            received: None,
+            place: None,
         });
         if self.entries.len() > MAX_ALERTS {
             // Prefer the oldest acknowledged entry, then routine entries. Never
@@ -246,6 +248,15 @@ impl AlertLog {
         if let Some(entry) = self.entries.iter_mut().find(|e| e.id() == id) {
             entry.popup_dismissed = true;
             self.order.take();
+        }
+    }
+
+    /// Stamps new entries with their arrival time and place, once each.
+    pub fn note_arrivals(&mut self, now: f64, place: impl Fn(&Alarm) -> Option<String>) {
+        // New entries go to the front, so stop at the first stamped one.
+        for entry in (self.entries.iter_mut()).take_while(|entry| entry.received.is_none()) {
+            entry.received = Some(now);
+            entry.place = place(entry);
         }
     }
 

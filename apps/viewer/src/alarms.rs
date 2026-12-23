@@ -88,6 +88,11 @@ pub struct Alarm {
     pub acknowledged: bool,
     /// Suppress only this fall's notification.
     pub popup_dismissed: bool,
+    /// When the viewer first saw the event, in seconds on the viewer's own
+    /// clock. The session clock stops when the feed is lost, this one does not.
+    pub received: Option<f64>,
+    /// Where it happened, by zone name, if known when it arrived.
+    pub place: Option<String>,
 }
 
 impl Alarm {

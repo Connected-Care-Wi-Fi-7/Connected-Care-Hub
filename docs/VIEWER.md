@@ -27,6 +27,21 @@ A completed pipeline leaves the final frame labelled **Replay complete** for ins
 - **Open** lists alerts requiring acknowledgement. **All alerts** also shows acknowledged cards. Open falls come first, then zone entries and technical conditions, newest first in each group. The actions menu can acknowledge medium and low alerts together.
 - **Dismiss for now**, Escape and **Show alerts** leave a possible fall open. **Acknowledge** marks that individual event as seen. It makes no claim about the person's condition.
 
+### Room map design
+
+**View → Design** switches between **Current** (the default, described above) and **Room map** (#113) while the app runs. The session, alerts and selection stay. The choice is not saved: the app starts in Current.
+
+Room map puts the room in the centre, in 3D by default, with status tiles on the left and alerts on the right. It never draws over the room.
+
+- **Tiles** show who is in the room, one tile per alert zone, and the last movement. A zone with an open possible fall turns red. Without a position the tiles say "Unknown" or "No position now", never "Empty", because the estimate also loses a person who keeps still.
+- **Possible fall** is a card at the top of the alert column with the place and how long ago it happened. **Dismiss for now** moves it into the list and leaves it open. **Acknowledge** marks it as seen. A fall alert has no zone of its own, so the place is the zone the person was in when the alert arrived. It is left out when the person was in no zone.
+- **Other alerts** take one row each. Acknowledged ones follow under "Earlier".
+- **Not monitoring** appears when the feed is lost, with where and when a person was last seen. Ages use the viewer's own clock, so they keep counting after the session clock stops.
+- **Care** hides latency, coordinates, radios, track numbers and occupied cells, and the viewer's own "High latency" and "Updates dropped" entries. **Engineering** shows them all, with tracks, radios and telemetry below the tiles.
+- Below about 900 points wide, the tiles become a row above the room. Engineering gets a **Room | Details** switch instead. Text and panels grow by up to 30 % on larger windows.
+
+Room map has its own dark blue colours in `Theme::room_map`. It keeps the sizes and behaviour from the local theme. The F12 window always edits and saves the user's own theme, so its colour settings affect Current only.
+
 ### 3D room view
 
 The 3D view (#27) draws the configured room as a floor with a wireframe outline of its walls and ceiling. Access points (balls) and receivers (cubes) sit at their mounting height. Real-stage scenarios show their own router and receiver, as the left panel lists them. Occupied voxels are translucent cubes in their own height layer. Each track is a ball in its track colour on a stick down to the floor, at the centroid height the source reports, or at 1 m when it reports none. Its trail runs along the floor. A centroid without a track ID is a wire ball in the person colour. When the real stages lose the reflection, the last measured position stays as a ball in the track colour whose opacity pulses, or holds at half with reduced motion, until the hold runs out. The layers menu applies to both views: **Grid** shows or hides the floor grid, **Occupied cells** the voxels, **Movement trails** the trails and **Labels** the labels. There is no scale bar in 3D. For real-stage feeds, **Scripted position** draws two rings flat on the floor, **Zones** outlines each alert zone on the floor with its name, and **Reflection ray** draws the latest reflection's bearing level with the receiver, out to the estimate or the room edge.
@@ -59,7 +74,7 @@ To try it, run `cargo run -p cc-viewer`, select **3D** above the plan and watch 
 | `room_view.rs` | `RoomViewPlugin` builds the 3D room and renders it into an image only while the 3D view is shown. The plan panel draws that image inside its own bounds, so menus and pop-ups stay on top. |
 | `orbit.rs` | `Orbit` holds the 3D camera's focus, angles and distance. The plan steers it and uses its projection to place labels and click targets on the 3D markers. |
 | `theme.rs` | `ThemePlugin` loads tokens and installs the fonts and egui style. |
-| `ui/` | `UiPlugin` owns the camera and the egui pass. One module per panel, following [ADR 0004](adr/0004-viewer-ui-toolkit.md) and [ADR 0007](adr/0007-viewer-design-system.md). |
+| `ui/` | `UiPlugin` owns the camera and the egui pass. `room_map.rs`, `room_tiles.rs` and `room_alerts.rs` draw the Room map design. One module per panel, following [ADR 0004](adr/0004-viewer-ui-toolkit.md) and [ADR 0007](adr/0007-viewer-design-system.md). |
 
 ### Timing and delivery
 

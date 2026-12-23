@@ -28,6 +28,8 @@ We will keep egui and give the viewer one design system, in `apps/viewer/src/the
 
 The viewer uses the existing workspace crates `serde`, `toml`, `cc-sim` and `cc-pipeline`. No new third-party crate is required.
 
+Issue #113 adds a second design, Room map, under **View → Design**. "Current" stays the default until the team decides which one to keep. Room map uses the same tokens with its own palette (`Theme::room_map`), and the same contrast test covers it. It shows a possible fall beside the room and not in a pop-up over it.
+
 ## Consequences
 
 - The look changes in one place, and new panels reuse `ui::widgets` and the tokens instead of inventing their own.

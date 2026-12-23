@@ -1,0 +1,171 @@
+//! Drive the Room map design (#113) headlessly, like `interaction_tests`.
+use super::{interaction_tests::Harness, *};
+
+type Labels = Vec<(String, egui::Rect)>;
+
+fn has(labels: &Labels, text: &str) -> bool {
+    labels.iter().any(|(label, _)| label == text)
+}
+
+fn rect(labels: &Labels, text: &str) -> egui::Rect {
+    (labels.iter().find(|(label, _)| label == text))
+        .unwrap_or_else(|| panic!("missing {text}: {labels:?}"))
+        .1
+}
+
+/// A Room map with the two demo zones and one person standing in the bed zone.
+fn room_map(width: f32, height: f32) -> Harness {
+    let mut h = Harness::new(width, height);
+    let world = h.app.world_mut();
+    world.resource_mut::<PanelVisibility>().design = Design::RoomMap;
+    world.insert_resource(StageOverlay {
+        zones: vec![
+            ("Doorway".into(), [0.0, 0.0], [1.0, 1.5]),
+            ("Bed".into(), [3.0, 1.5], [4.5, 3.0]),
+        ],
+        zone_ids: vec![1, 42],
+        ..default()
+    });
+    person_at(&mut h, 3.5, 2.0);
+    h
+}
+
+fn person_at(h: &mut Harness, x: f64, y: f64) {
+    let position = cc_core::Position { x, y, z: Some(1.0) };
+    let grid = cc_core::OccupancyGrid {
+        origin: [0.; 3],
+        dimensions: [1; 3],
+        extent: [5., 4., 2.5],
+        voxel_size: [5., 4., 2.5],
+        cells: vec![cc_core::OccupancyState::Unknown],
+    };
+    let world = h.app.world_mut();
+    world.resource_mut::<LatestOccupancy>().0 = Some(cc_core::OccupancyFrame {
+        timestamp: 1,
+        grid,
+        centroids: vec![position],
+    });
+}
+
+fn wait(h: &mut Harness, seconds: u64) {
+    let time = std::time::Duration::from_secs(seconds);
+    h.app.world_mut().resource_mut::<Time>().advance_by(time);
+}
+
+fn settle(h: &mut Harness) -> Labels {
+    h.draw(vec![]);
+    h.draw(vec![])
+}
+
+#[test]
+fn the_view_menu_switches_design_and_keeps_alerts_theme_and_selection() {
+    let mut h = Harness::new(1280., 760.);
+    h.fall();
+    h.app.world_mut().resource_mut::<AlertLog>().acknowledge(77);
+    h.click("AP 1");
+    let before = h.app.world().resource::<Theme>().clone();
+    h.click("View");
+    h.click("Room map");
+    let labels = settle(&mut h);
+    assert!(has(&labels, "3 open alerts"), "{labels:?}");
+    assert!(h.controls.plan.three_d, "Room map starts in 3D");
+    assert_ne!(*h.app.world().resource::<Theme>(), before);
+    h.click("View");
+    h.click("Current");
+    settle(&mut h);
+    assert_eq!(*h.app.world().resource::<Theme>(), before);
+    assert!(!h.controls.plan.three_d);
+    assert_eq!(h.log().entries().len(), 4);
+    assert_eq!(h.log().unacknowledged(), 3);
+}
+
+#[test]
+fn a_track_stays_selected_across_designs() {
+    let mut h = room_map(1280., 760.);
+    let frame = h.app.world().resource::<LatestOccupancy>().0.clone();
+    h.controls.plan.selection = None;
+    settle(&mut h);
+    h.app.world_mut().resource_mut::<LatestOccupancy>().0 = frame;
+    // Radios belong to Engineering, so Care lets go of one.
+    h.controls.plan.selection = Some(plan::Selection::AccessPoint(0));
+    settle(&mut h);
+    assert_eq!(h.controls.plan.selection, None);
+    h.click("Engineering");
+    h.click("AP 1");
+    let selected = Some(plan::Selection::AccessPoint(0));
+    assert_eq!(h.controls.plan.selection, selected);
+    h.app.world_mut().resource_mut::<PanelVisibility>().design = Design::Current;
+    settle(&mut h);
+    assert_eq!(h.controls.plan.selection, selected);
+}
+
+#[test]
+fn a_possible_fall_names_the_place_and_age_beside_the_room() {
+    for (width, height) in [(640., 480.), (1280., 760.), (1920., 1080.)] {
+        let mut h = room_map(width, height);
+        h.fall();
+        settle(&mut h);
+        wait(&mut h, 12);
+        // The place is where it happened, not where the person is now.
+        person_at(&mut h, 0.5, 0.5);
+        let labels = settle(&mut h);
+        assert!(!has(&labels, "Care alert"), "no pop-up over the room");
+        assert!(has(&labels, "Bed · 12 s ago"), "{labels:?}");
+        let fall = rect(&labels, "Possible fall");
+        let person = rect(&labels, "Person");
+        assert!(person.right() < fall.left(), "{person:?} {fall:?}");
+        h.click(if has(&labels, "Dismiss") {
+            "Dismiss"
+        } else {
+            "Dismiss for now"
+        });
+        assert_eq!(h.log().unacknowledged_high(), 1, "dismissing keeps it open");
+        assert!(h.log().popup().is_none());
+        assert!(has(&settle(&mut h), "Possible fall"));
+    }
+}
+
+#[test]
+fn acknowledge_works_by_mouse_and_keyboard() {
+    let mut h = room_map(1280., 760.);
+    h.fall();
+    h.click("Acknowledge");
+    assert_eq!(h.log().unacknowledged_high(), 0);
+    let key = |key, pressed| egui::Event::Key {
+        key,
+        physical_key: None,
+        pressed,
+        repeat: false,
+        modifiers: default(),
+    };
+    for _ in 0..40 {
+        h.draw(vec![key(egui::Key::Tab, true), key(egui::Key::Tab, false)]);
+        let labels = settle(&mut h);
+        let target = rect(&labels, "Acknowledge").center();
+        let focus = h.ctx.memory(|memory| memory.focused());
+        let focused = focus.and_then(|id| h.ctx.read_response(id));
+        if focused.is_some_and(|response| response.rect.contains(target)) {
+            h.draw(vec![key(egui::Key::Enter, true)]);
+            h.draw(vec![key(egui::Key::Enter, false)]);
+            assert_eq!(h.log().unacknowledged(), 2);
+            return;
+        }
+    }
+    panic!("the button cannot be reached with Tab");
+}
+
+#[test]
+fn only_visible_titles_confirm_delivery() {
+    let mut h = room_map(640., 480.);
+    h.app
+        .insert_resource(super::interaction_tests::log_with_events(60));
+    h.fall();
+    let (tx, _rx) = crate::bridge::channel();
+    let (_sink, confirmations) = crate::dashboard_sink::DashboardSink::new(tx, default());
+    h.app.insert_resource(confirmations);
+    settle(&mut h);
+    let mut log = h.app.world_mut().resource_mut::<AlertLog>();
+    // The dashboard already confirmed what it drew: the fall and the newest
+    // row. The oldest row is far below the fold, so it is still waiting.
+    assert_eq!(log.confirm_drawn(&[77, 60, 1]), [1]);
+}

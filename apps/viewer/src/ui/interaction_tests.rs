@@ -19,7 +19,7 @@ fn input(width: f32, height: f32) -> egui::RawInput {
     }
 }
 
-fn log_with_events(n: u64) -> AlertLog {
+pub(super) fn log_with_events(n: u64) -> AlertLog {
     let mut log = AlertLog::default();
     for id in 1..=n {
         log.push(
@@ -102,10 +102,10 @@ fn top_bar_never_pushes_session_or_actions_out_of_a_narrow_window() {
 
 // Drive the production dashboard with real pointer events. In particular,
 // checking a standalone card does not exercise the surrounding panel clip.
-struct Harness {
-    app: App,
-    ctx: egui::Context,
-    controls: Controls,
+pub(super) struct Harness {
+    pub(super) app: App,
+    pub(super) ctx: egui::Context,
+    pub(super) controls: Controls,
     state: bevy::ecs::system::SystemState<(Feed<'static>, ViewState<'static>)>,
     width: f32,
     height: f32,
@@ -113,7 +113,7 @@ struct Harness {
 }
 
 impl Harness {
-    fn new(width: f32, height: f32) -> Self {
+    pub(super) fn new(width: f32, height: f32) -> Self {
         let mut app = App::new();
         let theme = Theme::default();
         let ctx = context(&theme);
@@ -150,7 +150,7 @@ impl Harness {
         }
     }
 
-    fn draw(&mut self, events: Vec<egui::Event>) -> Vec<(String, egui::Rect)> {
+    pub(super) fn draw(&mut self, events: Vec<egui::Event>) -> Vec<(String, egui::Rect)> {
         self.t += 0.3;
         let mut raw = input(self.width, self.height);
         raw.events = events;
@@ -192,7 +192,7 @@ impl Harness {
             .center()
     }
 
-    fn click(&mut self, label: &str) {
+    pub(super) fn click(&mut self, label: &str) {
         let pos = self.position(label);
         self.draw(vec![egui::Event::PointerMoved(pos)]);
         for pressed in [true, false] {
@@ -205,7 +205,7 @@ impl Harness {
         }
     }
 
-    fn fall(&mut self) {
+    pub(super) fn fall(&mut self) {
         self.app.world_mut().resource_mut::<AlertLog>().push(
             Alert {
                 id: 77,
@@ -218,7 +218,7 @@ impl Harness {
         );
     }
 
-    fn log(&self) -> &AlertLog {
+    pub(super) fn log(&self) -> &AlertLog {
         self.app.world().resource::<AlertLog>()
     }
 }

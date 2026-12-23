@@ -13,6 +13,8 @@ mod places;
 mod plan;
 mod room_alerts;
 mod room_map;
+#[cfg(test)]
+mod room_map_tests;
 mod room_tiles;
 mod telemetry;
 mod top_bar;

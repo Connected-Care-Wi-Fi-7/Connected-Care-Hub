@@ -743,6 +743,64 @@ impl Theme {
             .collect()
     }
 
+    /// The Room map look (#113): dark blue colours and larger corners. Keeps
+    /// this theme's behaviour, and its text size and widths times `scale`.
+    pub fn room_map(&self, scale: f32) -> Self {
+        let grow = |value: f32, range: &RangeInclusive<f32>| {
+            // Whole points, so a resize does not build a font per pixel. A
+            // token already at its limit stays there.
+            (value * scale).round().min(range.end().max(value))
+        };
+        let selection = Rgb::hex(0x7cc0ff);
+        let muted = Rgb::hex(0xaabdd3);
+        Self {
+            surface: Surface {
+                canvas: Rgb::hex(0x0e1b2d),
+                panel: Rgb::hex(0x182940),
+                raised: Rgb::hex(0x22364f),
+                shadow: Rgb::hex(0x000000),
+            },
+            line: Line {
+                subtle: Rgb::hex(0x2f4662),
+                strong: Rgb::hex(0x9fc3ec),
+            },
+            text: Text {
+                primary: Rgb::hex(0xeef4fb),
+                muted,
+                on_accent: Rgb::hex(0x101b2b),
+            },
+            accent: Accent {
+                selection,
+                tint: Rgb::hex(0x23405f),
+                soft: Rgb::hex(0x4f7ba6),
+            },
+            marker: Marker {
+                access_point: selection,
+                receiver: Rgb::hex(0xc3b5f5),
+                person: selection,
+            },
+            alarm: Alarm {
+                high: Rgb::hex(0xff9b8a),
+                high_soft: Rgb::hex(0x4a2527),
+                high_line: Rgb::hex(0xa85348),
+                medium: selection,
+                low: muted,
+            },
+            status: Status {
+                ok: Rgb::hex(0x86dcae),
+                warning: Rgb::hex(0xf3c06a),
+            },
+            size: Size {
+                body: grow(self.size.body, &limits::BODY),
+                spacing: self.size.spacing,
+                radius: (self.size.radius * 1.5).min(*limits::RADIUS.end()),
+                left_panel_width: grow(self.size.left_panel_width, &limits::LEFT_PANEL),
+                right_panel_width: grow(self.size.right_panel_width, &limits::RIGHT_PANEL),
+            },
+            behaviour: self.behaviour.clone(),
+        }
+    }
+
     /// Text size of a type step, in points.
     pub fn text_size(&self, step: TypeStep) -> f32 {
         let ratio = match step {
@@ -837,8 +895,13 @@ impl Theme {
     pub fn egui_style(&self) -> egui::Style {
         use egui::{Stroke, TextStyle, style::WidgetVisuals};
 
+        let dark = self.surface.canvas.luminance() < 0.2;
         let mut style = egui::Style {
-            visuals: egui::Visuals::light(),
+            visuals: if dark {
+                egui::Visuals::dark()
+            } else {
+                egui::Visuals::light()
+            },
             animation_time: self.motion(),
             ..Default::default()
         };
@@ -1069,13 +1132,30 @@ mod tests {
 
     #[test]
     fn default_palette_meets_wcag_contrast() {
-        let failures: Vec<_> = Theme::default()
-            .contrast_checks()
-            .into_iter()
-            .filter(|check| !check.passes())
-            .map(|check| format!("{} is {:.2}:1", check.label, check.ratio))
-            .collect();
-        assert!(failures.is_empty(), "{failures:?}");
+        for theme in [Theme::default(), Theme::default().room_map(1.0)] {
+            let failures: Vec<_> = theme
+                .contrast_checks()
+                .into_iter()
+                .filter(|check| !check.passes())
+                .map(|check| format!("{} is {:.2}:1", check.label, check.ratio))
+                .collect();
+            assert!(failures.is_empty(), "{failures:?}");
+        }
+    }
+
+    #[test]
+    fn room_map_keeps_the_users_sizes_and_behaviour() {
+        let mut theme = Theme::default();
+        theme.behaviour.reduced_motion = true;
+        theme.size.body = 16.0;
+        let normal = theme.room_map(1.0);
+        assert_eq!(normal.behaviour, theme.behaviour);
+        assert_eq!(normal.size.body, 16.0);
+        assert!(normal.egui_style().visuals.dark_mode);
+        assert!(!theme.egui_style().visuals.dark_mode);
+        let large = theme.room_map(1.35);
+        assert_eq!(large.size.body, *limits::BODY.end());
+        assert!(large.validate().is_ok());
     }
 
     #[test]

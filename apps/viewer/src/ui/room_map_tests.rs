@@ -169,3 +169,97 @@ fn only_visible_titles_confirm_delivery() {
     // row. The oldest row is far below the fold, so it is still waiting.
     assert_eq!(log.confirm_drawn(&[77, 60, 1]), [1]);
 }
+
+#[test]
+fn care_shows_no_latency_coordinates_or_radios() {
+    let mut h = room_map(1280., 1400.);
+    let slow = Some(std::time::Duration::from_millis(400));
+    h.app.world_mut().resource_mut::<AlertLog>().push(
+        cc_core::Alert {
+            id: 90,
+            kind: cc_core::AlertKind::ZoneEntry,
+            timestamp: 1,
+            track_id: Some(1),
+            zone_id: Some(1),
+        },
+        slow,
+    );
+    let technical = |text: &str| {
+        text.ends_with(" ms") || text.ends_with(" m") && text.contains(", ") || text == "AP 1"
+    };
+    let labels = settle(&mut h);
+    assert!(has(&labels, "Doorway · just now"), "{labels:?}");
+    assert!(!has(&labels, "High latency"));
+    let leaked: Vec<_> = labels.iter().filter(|(text, _)| technical(text)).collect();
+    assert!(leaked.is_empty(), "{leaked:?}");
+    h.click("Engineering");
+    let labels = settle(&mut h);
+    for text in ["High latency", "Telemetry", "Radios", "AP 1"] {
+        assert!(has(&labels, text), "missing {text}: {labels:?}");
+    }
+    assert!(labels.iter().any(|(text, _)| technical(text)));
+}
+
+#[test]
+fn a_lost_feed_says_it_is_not_monitoring_and_where_the_person_was() {
+    let mut h = room_map(1280., 760.);
+    let labels = settle(&mut h);
+    assert!(has(&labels, "1 person") && has(&labels, "Occupied"));
+    assert!(!has(&labels, "Not monitoring"));
+    h.app.world_mut().resource_mut::<BridgeStats>().connected = false;
+    wait(&mut h, 120);
+    let labels = settle(&mut h);
+    for text in ["Not monitoring", "Last seen: Bed, 2 min ago", "Unknown"] {
+        assert!(has(&labels, text), "missing {text}: {labels:?}");
+    }
+    assert!(!has(&labels, "Occupied") && !has(&labels, "Empty"));
+}
+
+#[test]
+fn text_and_panels_grow_on_a_large_screen() {
+    let sizes = [(1280., 760.), (1920., 1080.)].map(|(width, height)| {
+        let mut h = room_map(width, height);
+        settle(&mut h);
+        h.app.world().resource::<Theme>().size.clone()
+    });
+    assert!(sizes[1].body > sizes[0].body);
+    assert!(sizes[1].left_panel_width > sizes[0].left_panel_width);
+    assert!(sizes[1].right_panel_width > sizes[0].right_panel_width);
+}
+
+#[test]
+fn small_windows_keep_tiles_alerts_and_details_reachable_without_unaligned_panels() {
+    for (width, height) in [(640., 480.), (809., 591.), (927., 657.), (1066., 707.)] {
+        let mut h = room_map(width, height);
+        let labels = settle(&mut h);
+        for text in ["In the room", "3 open alerts", "Zone entry"] {
+            assert!(has(&labels, text), "missing {text} at {width}: {labels:?}");
+        }
+        h.click("Engineering");
+        let labels = settle(&mut h);
+        if has(&labels, "Details") {
+            h.click("Details");
+        }
+        let labels = settle(&mut h);
+        assert!(has(&labels, "In the room"), "{labels:?}");
+        assert!(!has(&labels, "Unaligned"), "at {width} x {height}");
+    }
+}
+
+#[test]
+fn tuning_edits_the_users_theme_and_not_the_room_map_colours() {
+    let mut h = room_map(1280., 760.);
+    h.app
+        .world_mut()
+        .resource_mut::<PanelVisibility>()
+        .set(PanelId::Tuning, true);
+    h.click("Reduce motion");
+    settle(&mut h);
+    let shown = h.app.world().resource::<Theme>().clone();
+    assert!(shown.behaviour.reduced_motion);
+    h.app.world_mut().resource_mut::<PanelVisibility>().design = Design::Current;
+    settle(&mut h);
+    let theme = h.app.world().resource::<Theme>();
+    assert!(theme.behaviour.reduced_motion);
+    assert_eq!(theme.surface, Theme::default().surface);
+}

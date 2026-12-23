@@ -252,3 +252,157 @@ fn subtitle(cx: &Context, alarm: &Alarm) -> String {
         text
     }
 }
+
+fn list(
+    ui: &mut Ui,
+    cx: &Context,
+    area: Rect,
+    (open, routine): (usize, bool),
+    rows: &[Row],
+    jump: bool,
+    drawn: &mut Vec<u64>,
+) -> Option<Action> {
+    let theme = cx.theme;
+    let mut action = None;
+    super::panel_at(ui, theme, area, "room-alerts", |ui| {
+        ui.spacing_mut().item_spacing.y = theme.space(0.5);
+        let h = theme.control();
+        let (head, _) = ui.allocate_exact_size(vec2(ui.available_width(), h), Sense::hover());
+        let text = match open {
+            0 => "No open alerts".to_owned(),
+            1 => "1 open alert".to_owned(),
+            n => format!("{n} open alerts"),
+        };
+        widgets::line(
+            ui.painter(),
+            head.with_max_x(head.right() - h),
+            &text,
+            theme.strong(TypeStep::Section),
+            theme.text.primary.egui(),
+        );
+        let more = Rect::from_center_size(head.right_center() - vec2(h * 0.5, 0.0), vec2(h, h));
+        let menu = widgets::tool(ui, theme, more, Icon::More, "Alert actions");
+        egui::Popup::menu(&menu).show(|ui| {
+            let button = egui::Button::new("Acknowledge medium and low");
+            if ui.add_enabled(routine, button).clicked() {
+                action = Some(Action::AcknowledgeRoutine);
+                ui.close();
+            }
+            ui.label(widgets::muted(theme, "Acknowledge each fall separately."));
+        });
+        if rows.is_empty() {
+            ui.label(widgets::muted(theme, "New alerts appear here."));
+            return;
+        }
+        let mut scroll = egui::ScrollArea::vertical()
+            .auto_shrink([false, false])
+            .min_scrolled_height(0.0)
+            .id_salt("room-alert-rows");
+        if jump {
+            scroll = scroll.vertical_scroll_offset(0.0);
+        }
+        let height = theme.size.body * 3.4;
+        scroll.show_rows(ui, height, rows.len(), |ui, range| {
+            for item in &rows[range] {
+                let size = vec2(ui.available_width(), height);
+                let (rect, _) = ui.allocate_exact_size(size, Sense::hover());
+                match item {
+                    Row::Alert(alarm) if ui.is_rect_visible(rect) => {
+                        if row(ui, cx, rect, alarm, drawn) {
+                            action = Some(Action::Acknowledge(alarm.id()));
+                        }
+                    }
+                    Row::Alert(_) => {}
+                    Row::Earlier => {
+                        let line = rect.with_min_y(rect.bottom() - theme.size.body * 1.8);
+                        ui.painter().text(
+                            line.left_center(),
+                            Align2::LEFT_CENTER,
+                            "Earlier",
+                            theme.strong(TypeStep::Meta),
+                            theme.text.muted.egui(),
+                        );
+                    }
+                }
+            }
+        });
+    });
+    action
+}
+
+/// One alert. Returns whether it was acknowledged.
+fn row(ui: &mut Ui, cx: &Context, rect: Rect, alarm: &Alarm, drawn: &mut Vec<u64>) -> bool {
+    let theme = cx.theme;
+    let mut ui = ui.new_child(UiBuilder::new().id_salt(alarm.id()).max_rect(rect));
+    let body = theme.size.body;
+    let gap = theme.space(0.75);
+    let p = ui.painter();
+    let badge = body * 2.0;
+    let centre = rect.left_center() + vec2(badge * 0.5, 0.0);
+    let badge = Rect::from_center_size(centre, vec2(badge, badge));
+    widgets::priority_icon(p, theme, alarm.priority(), badge);
+    let wide = rect.width() > body * 19.0;
+    let width = if wide { body * 7.3 } else { theme.control() };
+    let size = vec2(width, theme.control().min(rect.height()));
+    let button = Rect::from_center_size(rect.right_center() - vec2(width * 0.5, 0.0), size);
+    let text = Rect::from_min_max(
+        pos2(badge.right() + gap, rect.top()),
+        pos2(button.left() - gap, rect.bottom()),
+    );
+    // Keep the title clear of the row's edges. At the very top of the list a
+    // rounding error would otherwise count it as cut off, and unconfirmed.
+    let middle = rect.center().y;
+    let title = text.with_min_y(middle - body * 1.5).with_max_y(middle);
+    let ink = match alarm.priority() {
+        _ if alarm.acknowledged => theme.text.muted,
+        Priority::High => theme.alarm.high,
+        _ => theme.text.primary,
+    };
+    let mut name = title;
+    if cx.mode == ViewMode::Engineering && alarm.latency.is_some() {
+        let latency = p.text(
+            title.right_center(),
+            Align2::RIGHT_CENTER,
+            telemetry::millis(alarm.latency),
+            theme.mono(),
+            telemetry::latency_ink(theme, alarm.latency),
+        );
+        name.max.x = latency.left() - theme.space(0.5);
+    }
+    widgets::line(
+        p,
+        name,
+        alarm.title(),
+        theme.strong(TypeStep::Body),
+        ink.egui(),
+    );
+    if ui.clip_rect().contains_rect(title)
+        && let Some(id) = alarm.pipeline_id()
+    {
+        drawn.push(id);
+    }
+    let below = text.with_min_y(middle).with_max_y(middle + body * 1.5);
+    let detail = places::where_and_when(alarm, cx.now);
+    let muted = theme.text.muted.egui();
+    widgets::line(p, below, &detail, theme.font(TypeStep::Meta), muted);
+    if cx.mode == ViewMode::Engineering {
+        ui.interact(text, ui.id().with("detail"), Sense::hover())
+            .on_hover_text(alarm.detail());
+    }
+    if alarm.acknowledged {
+        let check = button.right_center() - vec2(body, 0.0);
+        Icon::Check.paint(ui.painter(), check, body * 1.2, muted);
+        return false;
+    }
+    if !wide {
+        return widgets::tool(&ui, theme, button, Icon::Check, "Acknowledge").clicked();
+    }
+    ui.spacing_mut().button_padding.x = theme.space(0.5);
+    let kind = if alarm.priority() == Priority::High {
+        ButtonKind::Danger
+    } else {
+        ButtonKind::Soft
+    };
+    ui.put(button, widgets::button(theme, "Acknowledge", kind))
+        .clicked()
+}

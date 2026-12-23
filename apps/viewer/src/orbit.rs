@@ -3,6 +3,7 @@
 
 use bevy::{
     camera::{CameraProjection, PerspectiveProjection},
+    math::Vec4Swizzles,
     prelude::*,
 };
 
@@ -42,6 +43,34 @@ impl Orbit {
             distance: fit,
             fit,
         }
+    }
+
+    /// Like [`Self::fit`], but moves back until every corner of the room is
+    /// inside a viewport with this width-to-height ratio.
+    pub(crate) fn fit_whole(room: &Room, aspect: f32) -> Self {
+        let mut orbit = Self::fit(room);
+        let size = room.footprint();
+        // Room corners in Bevy's axes: project +y runs into the screen (-z).
+        let corners = [0.0, size.x].into_iter().flat_map(|x| {
+            [0.0, room.height()]
+                .into_iter()
+                .flat_map(move |y| [0.0, -size.y].map(|z| Vec3::new(x, y, z).extend(1.0)))
+        });
+        let corners: Vec<_> = corners.collect();
+        // Each step is 5 % further, so 60 steps cover any usable window.
+        for _ in 0..60 {
+            let clip = orbit.clip_from_world(aspect.max(0.1));
+            let inside = corners.iter().all(|corner| {
+                let point = clip * *corner;
+                point.w > 0.0 && (point.xy() / point.w).abs().max_element() < 0.94
+            });
+            if inside {
+                break;
+            }
+            orbit.distance *= 1.05;
+        }
+        orbit.fit = orbit.distance;
+        orbit
     }
 
     /// Turns around the focus by a pointer drag, in points.
@@ -108,6 +137,26 @@ mod tests {
         let clip = orbit.clip_from_world(1.5) * orbit.focus.extend(1.0);
         assert!(clip.w > 0.0);
         assert!((clip.truncate().truncate() / clip.w).abs().max_element() < 1e-4);
+    }
+
+    #[test]
+    fn the_whole_room_fits_wide_and_narrow_views() {
+        let space =
+            cc_mapping::SpaceConfig::from_toml(include_str!("../../../config/space.example.toml"))
+                .unwrap();
+        let room = ScenePlugin::new(space).room_for_tests();
+        for aspect in [0.5, 0.9, 1.6] {
+            let clip = Orbit::fit_whole(&room, aspect).clip_from_world(aspect);
+            let size = room.footprint();
+            for corner in [Vec3::ZERO, Vec3::new(size.x, room.height(), -size.y)] {
+                let point = clip * corner.extend(1.0);
+                let place = point.xy() / point.w;
+                assert!(place.abs().max_element() < 1.0, "{place} at {aspect}");
+            }
+        }
+        let narrow = Orbit::fit_whole(&room, 0.5);
+        assert!(narrow.distance > Orbit::fit(&room).distance);
+        assert_eq!(narrow.zoom_percent(), 100.0);
     }
 
     #[test]

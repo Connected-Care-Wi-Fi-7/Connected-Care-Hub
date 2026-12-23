@@ -35,6 +35,11 @@ pub(super) struct Plan {
     pub(super) ghost: bool,
     ray: bool,
     zones: bool,
+    /// Show people and places only: no radios, track numbers or test layers.
+    pub(super) simple: bool,
+    /// Keep the whole room in view until someone moves the 3D camera.
+    pub(super) whole_room: bool,
+    fitted: Option<Orbit>,
     /// Show the 3D room view instead of the 2D plan. 2D is the default.
     pub(super) three_d: bool,
     /// The rendered 3D room, when the app has the 3D view.
@@ -59,6 +64,9 @@ impl Default for Plan {
             ghost: true,
             ray: true,
             zones: true,
+            simple: false,
+            whole_room: false,
+            fitted: None,
             three_d: false,
             room_texture: None,
             room_size: UVec2::ONE,
@@ -159,7 +167,7 @@ impl Plan {
         if self.zones {
             overlays::zones(p, theme, lens, feed);
         }
-        if self.ray {
+        if self.ray && !self.simple {
             overlays::ray(p, theme, lens, feed);
         }
     }
@@ -203,6 +211,10 @@ impl Plan {
         });
         if followed.is_none() {
             self.selection = None;
+        }
+        if self.whole_room && (self.orbit.is_none() || self.orbit == self.fitted) {
+            self.fitted = Some(Orbit::fit_whole(&feed.room, viewport.aspect_ratio()));
+            self.orbit = self.fitted;
         }
         let orbit = self.orbit.get_or_insert_with(|| Orbit::fit(&feed.room));
         if let Some(point) = followed {
@@ -273,6 +285,9 @@ impl Plan {
         panels: &mut PanelVisibility,
         mode: ViewMode,
     ) {
+        if self.simple && !matches!(self.selection, None | Some(Selection::Track(_))) {
+            self.reset();
+        }
         let rect = ui.max_rect();
         let h = theme.control();
         if rect.width() < h * 3.0 || rect.height() < h * 3.0 {
@@ -316,7 +331,7 @@ impl Plan {
         let projection = self.navigate(ui, theme, viewport, base, feed);
         let area = p.with_clip_rect(viewport);
         blueprint(&area, theme, projection, &feed.room, self.grid, dimensions);
-        if self.cells {
+        if self.cells && !self.simple {
             occupied_cells(&area, theme, projection, feed);
         }
         self.overlays(&area, theme, Lens::Plan(projection), feed);
@@ -422,7 +437,9 @@ impl Plan {
             widgets::segmented(ui, theme, switch, "plan-view", labels, &mut self.three_d);
         }
         let p = ui.painter();
-        let title = if rect.width() > theme.size.body * 21.0 {
+        let title = if self.whole_room {
+            "Room"
+        } else if rect.width() > theme.size.body * 21.0 {
             "Floor plan"
         } else {
             "Plan"
@@ -447,10 +464,14 @@ impl Plan {
         egui::Popup::menu(&layer).gap(theme.space(1.0)).show(|ui| {
             ui.checkbox(&mut self.labels, "Labels");
             ui.checkbox(&mut self.grid, "Grid");
-            ui.checkbox(&mut self.cells, "Occupied cells");
+            if !self.simple {
+                ui.checkbox(&mut self.cells, "Occupied cells");
+            }
             ui.checkbox(&mut self.trails, "Movement trails");
-            ui.checkbox(&mut self.ghost, "Scripted position");
-            ui.checkbox(&mut self.ray, "Reflection ray");
+            if !self.simple {
+                ui.checkbox(&mut self.ghost, "Scripted position");
+                ui.checkbox(&mut self.ray, "Reflection ray");
+            }
             ui.checkbox(&mut self.zones, "Zones");
         });
         let (icon, label) = if panels.expanded {

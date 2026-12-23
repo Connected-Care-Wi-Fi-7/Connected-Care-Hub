@@ -75,6 +75,8 @@ pub(crate) struct RoomView {
     pub(crate) grid: bool,
     /// Show scripted positions (the plan's "Scripted position" layer).
     pub(crate) scripted: bool,
+    /// Show access points and receivers.
+    pub(crate) radios: bool,
     /// The camera position the panel has steered to, once it has one.
     pub(crate) orbit: Option<Orbit>,
     /// The rendered room, for egui.
@@ -159,6 +161,7 @@ fn setup(
         trails: true,
         scripted: true,
         grid: true,
+        radios: true,
         orbit: None,
         texture: textures.add_image(EguiTextureHandle::Strong(image.clone())),
         floor: materials.add(matte(theme.surface.panel.bevy())),
@@ -312,12 +315,17 @@ fn radios(
     view: Res<RoomView>,
     (room, overlay): (Res<Room>, Res<StageOverlay>),
     old: Query<Entity, With<Radio>>,
+    mut shown: Local<bool>,
 ) {
-    if !(room.is_changed() || overlay.is_changed()) {
+    if !(room.is_changed() || overlay.is_changed() || view.radios != *shown) {
         return;
     }
     for entity in &old {
         commands.entity(entity).despawn();
+    }
+    *shown = view.radios;
+    if !view.radios {
+        return;
     }
     let devices = overlay.devices(&room);
     let access_points = devices

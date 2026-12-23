@@ -54,7 +54,7 @@ pub(super) fn show(
             });
         }
     };
-    if plan.ghost && feed.pipeline.estimated() {
+    if plan.ghost && !plan.simple && feed.pipeline.estimated() {
         for truth in &feed.pipeline.frame.ground_truth {
             let at = feed.room.floor_position(truth.position.x, truth.position.y);
             add(
@@ -68,10 +68,15 @@ pub(super) fn show(
     }
     if let Some(point) = feed.trails.held_position() {
         let selection = Some(Selection::Track(ESTIMATED_TRACK_ID));
+        let label = if plan.simple {
+            "Last seen here"
+        } else {
+            "no reflection"
+        };
         add(
             point.with_y(PERSON_HEIGHT),
             selection,
-            "no reflection".into(),
+            label.into(),
             false,
             MarkStyle::Held,
         );
@@ -91,7 +96,11 @@ pub(super) fn show(
         add(
             at,
             Some(Selection::Track(id)),
-            format!("Track {id}"),
+            if plan.simple {
+                "Person".into()
+            } else {
+                format!("Track {id}")
+            },
             urgent,
             MarkStyle::Normal,
         );
@@ -112,11 +121,12 @@ pub(super) fn show(
             );
         }
     }
-    for (i, (name, ap)) in feed.devices().access_points.iter().enumerate() {
+    let devices = (!plan.simple).then_some(feed.devices());
+    for (i, (name, ap)) in (devices.iter().flat_map(|d| &d.access_points)).enumerate() {
         let selection = Some(Selection::AccessPoint(i));
         add(*ap, selection, name.clone(), false, MarkStyle::Normal);
     }
-    for (i, (id, point)) in feed.devices().receivers.iter().enumerate() {
+    for (i, (id, point)) in (devices.iter().flat_map(|d| &d.receivers)).enumerate() {
         let selection = Some(Selection::Receiver(i));
         add(*point, selection, id.clone(), false, MarkStyle::Normal);
     }

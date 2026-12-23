@@ -115,3 +115,140 @@ fn fall_height(theme: &Theme) -> f32 {
 fn lost_height(theme: &Theme) -> f32 {
     theme.size.body * 4.6 + theme.inset() * 1.5
 }
+
+/// The newest possible fall that nobody has acknowledged or put aside.
+fn fall_card(
+    ui: &mut Ui,
+    cx: &Context,
+    rect: Rect,
+    alarm: &Alarm,
+    drawn: &mut Vec<u64>,
+) -> Option<Action> {
+    let theme = cx.theme;
+    let mut ui = ui.new_child(UiBuilder::new().id_salt(alarm.id()).max_rect(rect));
+    ui.shrink_clip_rect(rect);
+    let steady = theme.behaviour.reduced_motion;
+    let on = steady || flash_on(cx.now, theme.behaviour.flash_hz);
+    let edge = if on {
+        theme.alarm.high
+    } else {
+        theme.alarm.high_line
+    };
+    let p = ui.painter();
+    p.rect(
+        rect,
+        theme.radius(),
+        theme.alarm.high_soft.egui(),
+        Stroke::new(2.0, edge.egui()),
+        StrokeKind::Inside,
+    );
+    let body = theme.size.body;
+    let inner = rect.shrink(theme.inset());
+    let icon = Rect::from_min_size(inner.min, vec2(body * 3.0, body * 3.0));
+    p.circle_filled(icon.center(), body * 1.5, theme.alarm.high.egui());
+    let ink = theme.text.on_accent.egui();
+    Icon::Warning.paint(p, icon.center(), body * 1.8, ink);
+    let text = inner.with_min_x(icon.right() + theme.space(1.5));
+    let title = text.with_max_y(text.top() + body * 1.8);
+    widgets::line(
+        p,
+        title,
+        alarm.title(),
+        theme.strong(TypeStep::Panel),
+        theme.text.primary.egui(),
+    );
+    if ui.clip_rect().contains_rect(title)
+        && let Some(id) = alarm.pipeline_id()
+    {
+        drawn.push(id);
+    }
+    widgets::line(
+        p,
+        title.translate(vec2(0.0, body * 1.7)),
+        &subtitle(cx, alarm),
+        theme.strong(TypeStep::Body),
+        theme.alarm.high.egui(),
+    );
+    let gap = theme.space(1.0);
+    let buttons = inner.with_min_y(inner.bottom() - theme.control());
+    // On a narrow column, shorten one label and give the other more room.
+    let narrow = buttons.width() < theme.size.body * 17.0;
+    let (label, share) = if narrow {
+        ("Dismiss", 0.42)
+    } else {
+        ("Dismiss for now", 0.5)
+    };
+    let split = buttons.left() + (buttons.width() - gap) * share;
+    let left = buttons.with_max_x(split);
+    let right = buttons.with_min_x(split + gap);
+    ui.spacing_mut().button_padding.x = theme.space(0.5);
+    let mut action = None;
+    let later = widgets::button(theme, label, ButtonKind::DangerOutline);
+    let later = ui
+        .put(left, later)
+        .on_hover_text("Moves this alert into the list. It stays open.");
+    if later.clicked() {
+        action = Some(Action::Later(alarm.id()));
+    }
+    let seen = widgets::button(theme, "Acknowledge", ButtonKind::Danger);
+    if (ui.put(right, seen))
+        .on_hover_text("Marks this alert as seen.")
+        .clicked()
+    {
+        action = Some(Action::Acknowledge(alarm.id()));
+    }
+    action
+}
+
+/// Shown while no positions arrive, so an empty room is not read as safe.
+fn lost_card(ui: &Ui, theme: &Theme, rect: Rect, seen: &str) {
+    let p = ui.painter().with_clip_rect(rect.intersect(ui.clip_rect()));
+    let warning = theme.status.warning;
+    p.rect(
+        rect,
+        theme.radius(),
+        theme.surface.panel.mix(warning, 0.14).egui(),
+        Stroke::new(1.5, warning.egui()),
+        StrokeKind::Inside,
+    );
+    let body = theme.size.body;
+    let inner = rect.shrink2(vec2(theme.inset(), theme.inset() * 0.75));
+    Icon::Warning.paint(
+        &p,
+        inner.left_top() + vec2(body, body * 0.8),
+        body * 1.6,
+        warning.egui(),
+    );
+    let title = Rect::from_min_max(
+        inner.min + vec2(body * 2.6, 0.0),
+        pos2(inner.right(), inner.top() + body * 1.6),
+    );
+    let lines = [
+        ("Not monitoring", TypeStep::Section, warning),
+        (
+            "The sensor feed stopped.",
+            TypeStep::Meta,
+            theme.text.primary,
+        ),
+        (seen, TypeStep::Meta, theme.text.primary),
+    ];
+    for (index, (text, step, ink)) in lines.into_iter().enumerate() {
+        let font = if index == 0 {
+            theme.strong(step)
+        } else {
+            theme.font(step)
+        };
+        let row = title.translate(vec2(0.0, body * 1.55 * index as f32));
+        widgets::line(&p, row, text, font, ink.egui());
+    }
+}
+
+/// Place and age. Engineering also gets the measured latency.
+fn subtitle(cx: &Context, alarm: &Alarm) -> String {
+    let text = places::where_and_when(alarm, cx.now);
+    if cx.mode == ViewMode::Engineering && alarm.latency.is_some() {
+        format!("{text} · {}", telemetry::millis(alarm.latency))
+    } else {
+        text
+    }
+}

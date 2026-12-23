@@ -234,7 +234,7 @@ pub(super) fn show(
 }
 
 /// How far the real-stage estimate is from the scripted occupant.
-fn estimate(ui: &mut Ui, theme: &Theme, feed: &Feed) {
+pub(super) fn estimate(ui: &mut Ui, theme: &Theme, feed: &Feed) {
     section(ui, theme, "Estimate");
     let body = theme.size.body;
     let (r, _) = ui.allocate_exact_size(vec2(ui.available_width(), body * 1.55), Sense::hover());
@@ -260,10 +260,8 @@ fn estimate(ui: &mut Ui, theme: &Theme, feed: &Feed) {
     ));
 }
 
-fn section(ui: &mut Ui, theme: &Theme, label: &str) {
-    ui.add_space(theme.space(0.85));
-    ui.separator();
-    ui.add_space(theme.space(0.5));
+/// A section title without the separator above it.
+pub(super) fn heading(ui: &mut Ui, theme: &Theme, label: &str) {
     ui.label(
         egui::RichText::new(label)
             .font(theme.strong(TypeStep::Body))
@@ -271,7 +269,14 @@ fn section(ui: &mut Ui, theme: &Theme, label: &str) {
     );
 }
 
-fn item(
+fn section(ui: &mut Ui, theme: &Theme, label: &str) {
+    ui.add_space(theme.space(0.85));
+    ui.separator();
+    ui.add_space(theme.space(0.5));
+    heading(ui, theme, label);
+}
+
+pub(super) fn item(
     ui: &mut Ui,
     theme: &Theme,
     plan: &mut Plan,

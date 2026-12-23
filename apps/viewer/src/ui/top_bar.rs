@@ -2,7 +2,7 @@
 
 use bevy_egui::egui::{self, Align2, Frame, Rect, Sense, Stroke, StrokeKind, Ui, pos2, vec2};
 
-use super::{PanelId, PanelVisibility, ViewMode, icons::Icon, widgets};
+use super::{Design, PanelId, PanelVisibility, ViewMode, icons::Icon, widgets};
 use crate::{
     alert_log::AlertLog,
     bridge::{BridgeStats, ReplayStatus},
@@ -93,12 +93,7 @@ pub(super) fn show(
             }
 
             let brand_icon = button(left, h);
-            p.rect_filled(
-                brand_icon,
-                theme.size.radius * 1.25,
-                theme.accent.selection.egui(),
-            );
-            Icon::Pulse.paint(p, brand_icon.center(), h * 0.7, theme.text.on_accent.egui());
+            logo(p, theme, brand_icon);
             let mut tab_x = brand_icon.right() + gap;
             if wordmark {
                 p.galley(
@@ -109,22 +104,7 @@ pub(super) fn show(
                 tab_x += brand.size().x + gap * 2.0;
             }
             let tabs = button(tab_x, tabs_width).expand2(vec2(0.0, 2.0));
-            let mut engineer = *mode == ViewMode::Engineering;
-            if widgets::segmented(
-                ui,
-                theme,
-                tabs,
-                "mode",
-                ["Care", "Engineering"],
-                &mut engineer,
-            ) {
-                *mode = if engineer {
-                    ViewMode::Engineering
-                } else {
-                    ViewMode::Care
-                };
-                panels.set(PanelId::Telemetry, engineer);
-            }
+            mode_tabs(ui, theme, tabs, mode, panels);
             let status_rect = if compact {
                 Rect::from_min_max(
                     pos2(left, r.top() + bar - gap * 0.4),
@@ -144,7 +124,33 @@ pub(super) fn show(
         .inner
 }
 
-fn feed_status(ui: &Ui, theme: &Theme, rect: Rect, status: &Status) -> bool {
+pub(super) fn logo(p: &egui::Painter, theme: &Theme, rect: Rect) {
+    let fill = theme.accent.selection.egui();
+    p.rect_filled(rect, theme.size.radius * 1.25, fill);
+    let ink = theme.text.on_accent.egui();
+    Icon::Pulse.paint(p, rect.center(), rect.height() * 0.7, ink);
+}
+
+pub(super) fn mode_tabs(
+    ui: &mut Ui,
+    theme: &Theme,
+    rect: Rect,
+    mode: &mut ViewMode,
+    panels: &mut PanelVisibility,
+) {
+    let mut engineer = *mode == ViewMode::Engineering;
+    let labels = ["Care", "Engineering"];
+    if widgets::segmented(ui, theme, rect, "mode", labels, &mut engineer) {
+        *mode = if engineer {
+            ViewMode::Engineering
+        } else {
+            ViewMode::Care
+        };
+        panels.set(PanelId::Telemetry, engineer);
+    }
+}
+
+pub(super) fn feed_status(ui: &Ui, theme: &Theme, rect: Rect, status: &Status) -> bool {
     let p = ui.painter();
     let font = theme.strong(TypeStep::Meta);
     let gap = theme.space(1.5).clamp(8.0, 16.0);
@@ -216,7 +222,7 @@ fn feed_status(ui: &Ui, theme: &Theme, rect: Rect, status: &Status) -> bool {
     false
 }
 
-fn view_menu(
+pub(super) fn view_menu(
     ui: &Ui,
     theme: &Theme,
     rect: Rect,
@@ -265,11 +271,27 @@ fn view_menu(
                 scenario_menu(ui, scenarios);
                 ui.separator();
             }
-            for panel in PanelId::ALL {
+            ui.label(egui::RichText::new("Design").strong());
+            for design in Design::ALL {
+                if ui.radio(design == panels.design, design.label()).clicked() {
+                    panels.design = design;
+                    ui.close();
+                }
+            }
+            ui.separator();
+            // Room map places its own columns, so only the window applies.
+            let current = panels.design == Design::Current;
+            for panel in PanelId::ALL
+                .into_iter()
+                .filter(|panel| current || *panel == PanelId::Tuning)
+            {
                 let mut checked = panels.visible(panel, width, theme);
                 if ui.checkbox(&mut checked, panel.title()).changed() {
                     panels.set(panel, checked);
                 }
+            }
+            if !current {
+                return;
             }
             ui.separator();
             if ui.button("Reset layout").clicked() {

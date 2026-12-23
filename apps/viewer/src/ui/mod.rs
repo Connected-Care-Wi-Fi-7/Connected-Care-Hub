@@ -71,9 +71,33 @@ impl PanelId {
     }
 }
 
-/// Which panels are shown.
+/// The dashboard designs in the View menu (#113).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Design {
+    /// Panels around the floor plan (ADR 0007).
+    #[default]
+    Current,
+    /// The room in the centre with status tiles and alerts beside it.
+    RoomMap,
+}
+
+impl Design {
+    /// Every design, in View menu order.
+    pub const ALL: [Self; 2] = [Self::Current, Self::RoomMap];
+
+    /// The name shown in the View menu.
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Current => "Current",
+            Self::RoomMap => "Room map",
+        }
+    }
+}
+
+/// Which design and panels are shown.
 #[derive(Resource, Debug, Clone, PartialEq, Eq)]
 pub struct PanelVisibility {
+    design: Design,
     information: bool,
     alerts: bool,
     telemetry: bool,
@@ -85,6 +109,7 @@ pub struct PanelVisibility {
 impl Default for PanelVisibility {
     fn default() -> Self {
         Self {
+            design: Design::Current,
             information: true,
             alerts: true,
             telemetry: false,

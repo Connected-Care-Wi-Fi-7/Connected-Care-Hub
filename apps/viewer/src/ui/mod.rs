@@ -9,7 +9,11 @@ mod info_panel;
 mod interaction_tests;
 mod map_labels;
 mod overlays;
+mod places;
 mod plan;
+mod room_alerts;
+mod room_map;
+mod room_tiles;
 mod telemetry;
 mod top_bar;
 mod tuning;
@@ -277,6 +281,7 @@ struct ViewState<'w> {
 struct Controls {
     plan: plan::Plan,
     rail: alert_rail::Rail,
+    room: room_map::RoomMap,
     tuning_status: Option<String>,
 }
 
@@ -298,7 +303,98 @@ fn layout(
     Ok(())
 }
 
+/// Draws the chosen design, then what all designs share: the tuning window
+/// and the confirmation of every alert that was really shown.
 fn dashboard(root: &mut egui::Ui, feed: &Feed, view: &mut ViewState, controls: &mut Controls) {
+    let now = feed.time.elapsed_secs_f64();
+    let window = root.max_rect().size();
+    view.log
+        .note_arrivals(now, |alarm| places::of_alarm(feed, alarm));
+    controls.room.observe(feed, now);
+    let design = view.panels.design;
+    let plan = &mut controls.plan;
+    controls.room.sync(design, window, &mut view.theme, plan);
+    let canvas = view.theme.surface.canvas.egui();
+    root.painter().rect_filled(root.max_rect(), 0.0, canvas);
+    let drawn = match design {
+        Design::Current => current(root, feed, view, controls),
+        Design::RoomMap => room_map::show(root, feed, view, controls),
+    };
+    let ViewState {
+        theme,
+        file,
+        panels,
+        log,
+        ..
+    } = view;
+    if panels.tuning {
+        let style = (**theme).clone();
+        let base = controls.room.base_mut();
+        let mut draft = base.as_deref().unwrap_or(&style).clone();
+        tuning::show(
+            root.ctx(),
+            &style,
+            &mut draft,
+            file,
+            &mut panels.tuning,
+            &mut controls.tuning_status,
+        );
+        match base {
+            Some(base) => *base = draft,
+            None if draft != style => **theme = draft,
+            None => {}
+        }
+    }
+    // Room map shows a possible fall beside the room instead of over it.
+    if design == Design::Current {
+        let rail = &mut controls.rail;
+        alerts::popup(root.ctx(), theme, log, now, feed.name.0, panels, rail);
+    }
+    if let Some(confirmations) = &feed.confirmations
+        && !root.ctx().will_discard()
+    {
+        confirmations.set_panel_open(drawn.is_some());
+        if let Some(drawn) = drawn {
+            for id in log.confirm_drawn(&drawn) {
+                confirmations.confirm(id);
+            }
+        }
+    }
+}
+
+/// The plan, and the 3D room's settings from the same layers menu.
+#[allow(clippy::too_many_arguments)]
+fn draw_plan(
+    ui: &mut egui::Ui,
+    theme: &Theme,
+    feed: &Feed,
+    log: &AlertLog,
+    panels: &mut PanelVisibility,
+    mode: ViewMode,
+    plan: &mut plan::Plan,
+    room_view: Option<&mut RoomView>,
+) {
+    plan.room_texture = room_view.as_deref().map(|view| view.texture);
+    plan.show(ui, theme, feed, log, panels, mode);
+    if let Some(view) = room_view {
+        view.enabled = plan.three_d;
+        view.size = plan.room_size;
+        view.cells = plan.cells && !plan.simple;
+        view.trails = plan.trails;
+        view.scripted = plan.ghost && !plan.simple;
+        view.grid = plan.grid;
+        view.radios = !plan.simple;
+        view.orbit = plan.orbit;
+    }
+}
+
+/// The Current design (ADR 0007). Returns the alerts whose cards were visible.
+fn current(
+    root: &mut egui::Ui,
+    feed: &Feed,
+    view: &mut ViewState,
+    controls: &mut Controls,
+) -> Option<Vec<u64>> {
     let ViewState {
         theme,
         file,
@@ -310,8 +406,6 @@ fn dashboard(root: &mut egui::Ui, feed: &Feed, view: &mut ViewState, controls: &
     } = view;
     let width = root.available_width();
     let now = feed.time.elapsed_secs_f64();
-    root.painter()
-        .rect_filled(root.max_rect(), 0.0, theme.surface.canvas.egui());
     let status = top_bar::Status {
         stats: &feed.stats,
         feed_name: feed.name.0,
@@ -330,7 +424,7 @@ fn dashboard(root: &mut egui::Ui, feed: &Feed, view: &mut ViewState, controls: &
     let gap = gap.round();
     let bounds = root.available_rect_before_wrap().shrink(gap);
     if !bounds.is_positive() {
-        return;
+        return None;
     }
     let mut content = root.new_child(egui::UiBuilder::new().max_rect(bounds));
     let ui = &mut content;
@@ -465,51 +559,10 @@ fn dashboard(root: &mut egui::Ui, feed: &Feed, view: &mut ViewState, controls: &
         .frame(egui::Frame::NONE)
         .show(ui, |ui| {
             let plan = &mut controls.plan;
-            plan.room_texture = room_view.as_deref().map(|view| view.texture);
-            plan.show(ui, theme, feed, log, panels, **mode);
-            if let Some(view) = room_view.as_deref_mut() {
-                view.enabled = plan.three_d;
-                view.size = plan.room_size;
-                view.cells = plan.cells;
-                view.trails = plan.trails;
-                view.scripted = plan.ghost;
-                view.grid = plan.grid;
-                view.orbit = plan.orbit;
-            }
+            let room_view = room_view.as_deref_mut();
+            draw_plan(ui, theme, feed, log, panels, **mode, plan, room_view);
         });
-
-    if panels.tuning {
-        let mut draft = (**theme).clone();
-        tuning::show(
-            root.ctx(),
-            &mut draft,
-            file,
-            &mut panels.tuning,
-            &mut controls.tuning_status,
-        );
-        if draft != **theme {
-            **theme = draft;
-        }
-    }
-    alerts::popup(
-        root.ctx(),
-        theme,
-        log,
-        now,
-        feed.name.0,
-        panels,
-        &mut controls.rail,
-    );
-    if let Some(confirmations) = &feed.confirmations
-        && !root.ctx().will_discard()
-    {
-        confirmations.set_panel_open(drawn.is_some());
-        if let Some(drawn) = drawn {
-            for id in log.confirm_drawn(&drawn) {
-                confirmations.confirm(id);
-            }
-        }
-    }
+    drawn
 }
 
 /// The other pane stays one click away when there is too little height

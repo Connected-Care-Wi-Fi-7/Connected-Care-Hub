@@ -1,0 +1,1 @@
+Screenshots of the Current and Room map dashboard designs for the team feedback on #113 (draft PR). Simulator-verified only. This branch holds only these images and is never merged; delete it once a design is chosen.

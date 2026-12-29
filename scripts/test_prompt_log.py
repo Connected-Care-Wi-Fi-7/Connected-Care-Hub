@@ -75,6 +75,46 @@ class Repo(unittest.TestCase):
         self.assertEqual(got[2]["dirty_files"], 1)
         self.assertEqual(got[1]["model"], "gpt-5")
 
+    def test_antigravity_workspace_hook(self):
+        config = json.loads((HERE.parent / ".agents/hooks.json").read_text())
+        handler, = config["cc-prompt-log"]["PreInvocation"]
+        hooks = pathlib.Path(self.dir, ".agents")
+        hooks.mkdir()
+        scripts = pathlib.Path(self.dir, "scripts")
+        scripts.mkdir()
+        shutil.copy(HERE / "prompt-log.py", scripts)
+
+        prompt = "Check the grid\nthen test it"
+        payload = {
+            "hookEventName": "PreInvocation", "invocationNum": 0, "cwd": self.dir,
+            "conversationId": "s4", "rootConversationId": "s4",
+            "lastUserInput": prompt, "modelName": "gemini", "result": "tool output",
+        }
+        for raw in (json.dumps(payload), "not json"):
+            result = subprocess.run(
+                handler["command"], shell=True, cwd=hooks, input=raw,
+                capture_output=True, text=True, check=True,
+            )
+            self.assertEqual(json.loads(result.stdout), {})
+        entry, = self.lines()
+        self.assertEqual(entry["agent"], "antigravity")
+        self.assertEqual(entry["kind"], "prompt")
+        self.assertEqual(entry["session"], "s4")
+        self.assertEqual(entry["model"], "gemini")
+        self.assertEqual(entry["branch"], "feat/demo")
+        self.assertEqual(entry["prompt"], prompt)
+        self.assertNotIn("tool output", json.dumps(entry))
+
+    def test_antigravity_logs_once_per_turn_even_when_text_repeats(self):
+        base = {
+            "hookEventName": "PreInvocation", "invocationNum": 0, "cwd": self.dir,
+            "lastUserInput": "ping", "conversationId": "root", "rootConversationId": "root",
+        }
+        for changes in ({}, {"invocationNum": 1}, {"conversationId": "child"},
+                        {"hookEventName": "PostInvocation"}, {"lastUserInput": "  "}, {}):
+            self.run_hook("antigravity", {**base, **changes})
+        self.assertEqual([e["prompt"] for e in self.lines()], ["ping", "ping"])
+
     def test_logs_claude_subagent_prompts_only_for_agent_tool(self):
         base = {"hook_event_name": "PreToolUse", "cwd": self.dir}
         self.run_hook("claude", {**base, "tool_name": "Bash", "tool_input": {"command": "ls"}})

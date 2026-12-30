@@ -254,7 +254,10 @@ fn view_menu(
             theme.text.primary.egui(),
         );
     }
+    // Stay open for clicks inside, so the seed box can take focus and the
+    // toggles can be flipped in turn. Entries that switch away close it.
     egui::Popup::menu(&response)
+        .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside)
         .gap(theme.space(1.0))
         .show(|ui| {
             ui.set_min_width(theme.size.body * 15.5);

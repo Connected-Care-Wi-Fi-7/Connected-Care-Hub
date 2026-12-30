@@ -295,6 +295,7 @@ To see a route, pick **Random walk**, **Walk, stop, walk** or **One still, one w
 - For a stop, the occupant slows at the slowing rate drawn when it last set off, so that it halts exactly at `start_ms`. It keeps its position, height and heading fixed until the stop ends, then sets off with newly drawn rates. Speed is only below `min_speed_m_s` while starting, stopping or stopped.
 - The loader rejects a route whose start is inside the margin, whose stops overlap or leave the scene, whose room is narrower (after the margins) than a U-turn at full speed (2 × `max_speed_m_s` / turn rate in radians per second, about 1.8 m for the defaults), or whose scene lasts more than an hour.
 - The seed is mixed with the occupant ID with SplitMix64, so two occupants with the same seed walk different routes. The same scene file gives the same route bit for bit within the same build, and so the same CSI stream for a given source seed.
+- `Scene::from_toml_with_route_seed` loads a scene with every route generated from another seed, still mixed with each occupant ID, and leaves keyframe occupants unchanged. `Scene::route_seed` returns the seed the first route was built from, or `None` for a keyframe-only scene. The viewer uses them to show and change the seed (see [VIEWER.md](VIEWER.md)); the scene file itself is never changed.
 
 ### Route limits
 

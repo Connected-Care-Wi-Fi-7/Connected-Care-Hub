@@ -7,18 +7,29 @@ const NANOS_PER_MILLISECOND: u64 = 1_000_000;
 
 /// A room scene whose duration and occupant paths have been validated.
 #[derive(Debug)]
-pub struct Scene(SceneFile);
-
-#[derive(Debug, Deserialize)]
-#[serde(deny_unknown_fields)]
-struct SceneFile {
+pub struct Scene {
     duration_ms: u64,
     occupants: Vec<Occupant>,
 }
 
-/// One synthetic occupant and their path through the scene.
+/// The scene as written in TOML, before validation.
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
+struct SceneFile {
+    duration_ms: u64,
+    occupants: Vec<OccupantFile>,
+}
+
+/// One occupant as written in TOML.
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct OccupantFile {
+    id: u64,
+    keyframes: Vec<Keyframe>,
+}
+
+/// One synthetic occupant and their path through the scene.
+#[derive(Debug)]
 pub struct Occupant {
     /// Numeric ID, unique within the scene.
     pub id: u64,
@@ -103,11 +114,12 @@ impl Scene {
             return Err(SceneLoadError::InvalidDuration);
         }
         let mut ids = HashSet::new();
-        for occupant in &file.occupants {
+        let mut occupants = Vec::with_capacity(file.occupants.len());
+        for occupant in file.occupants {
             if !ids.insert(occupant.id) {
                 return Err(SceneLoadError::DuplicateOccupant(occupant.id));
             }
-            let keyframes = &occupant.keyframes;
+            let keyframes = occupant.keyframes;
             if keyframes.first().map(|frame| frame.time_ms) != Some(0)
                 || keyframes.last().map(|frame| frame.time_ms) != Some(file.duration_ms)
                 || keyframes
@@ -116,7 +128,7 @@ impl Scene {
             {
                 return Err(SceneLoadError::InvalidTimeline(occupant.id));
             }
-            for frame in keyframes {
+            for frame in &keyframes {
                 if !frame.x_m.is_finite()
                     || !frame.y_m.is_finite()
                     || !frame.height_m.is_finite()
@@ -125,13 +137,20 @@ impl Scene {
                     return Err(SceneLoadError::InvalidPose(occupant.id, frame.time_ms));
                 }
             }
+            occupants.push(Occupant {
+                id: occupant.id,
+                keyframes,
+            });
         }
-        Ok(Self(file))
+        Ok(Self {
+            duration_ms: file.duration_ms,
+            occupants,
+        })
     }
 
     /// Returns the scene duration in milliseconds.
     pub fn duration_ms(&self) -> u64 {
-        self.0.duration_ms
+        self.duration_ms
     }
 
     /// Returns the scene duration in nanoseconds.
@@ -141,7 +160,7 @@ impl Scene {
 
     /// Returns the occupants in file order. An empty slice describes an empty room.
     pub fn occupants(&self) -> &[Occupant] {
-        &self.0.occupants
+        &self.occupants
     }
 
     /// Samples all occupants in file order at a time in nanoseconds from scene start.

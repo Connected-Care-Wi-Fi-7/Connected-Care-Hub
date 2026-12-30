@@ -78,6 +78,60 @@ fn two_occupants_move_simultaneously_along_distinct_paths() {
     );
 }
 
+fn moves_between(scene: &Scene, id: u64, from_ms: u64, to_ms: u64) -> bool {
+    let at = |time_ms: u64| {
+        scene
+            .sample_at_ns(time_ms * 1_000_000)
+            .unwrap()
+            .find(|pose| pose.id == id)
+            .map(|pose| {
+                (
+                    pose.x_m.to_bits(),
+                    pose.y_m.to_bits(),
+                    pose.height_m.to_bits(),
+                )
+            })
+            .unwrap()
+    };
+    (from_ms..=to_ms)
+        .step_by(50)
+        .any(|time_ms| at(time_ms) != at(from_ms))
+}
+
+#[test]
+fn random_walk_keeps_moving() {
+    let scene = load_scene("random-walk.toml");
+    assert_eq!(scene.duration_ms(), 60_000);
+    for second in 1..60 {
+        let from = second * 1_000;
+        assert!(
+            moves_between(&scene, 1, from, from + 1_000),
+            "still at {second} s"
+        );
+    }
+}
+
+#[test]
+fn walk_stop_walk_stands_still_for_thirty_seconds() {
+    let scene = load_scene("walk-stop-walk.toml");
+    assert!(moves_between(&scene, 1, 1_000, 14_000));
+    assert!(!moves_between(&scene, 1, 15_000, 45_000));
+    assert!(moves_between(&scene, 1, 46_000, 60_000));
+}
+
+#[test]
+fn one_occupant_stays_still_while_the_other_walks() {
+    let scene = load_scene("one-still-one-walking.toml");
+    assert!(!moves_between(&scene, 1, 0, 60_000));
+    for second in 1..60 {
+        let from = second * 1_000;
+        assert!(
+            moves_between(&scene, 2, from, from + 1_000),
+            "still at {second} s"
+        );
+    }
+}
+
 #[derive(Debug, PartialEq, Eq)]
 struct FrameSnapshot {
     timestamp_ns: u64,
@@ -137,6 +191,9 @@ fn fixed_seed_reproduces_every_frame_for_all_example_scenes() {
         ("sit.toml", 90),
         ("fall.toml", 90),
         ("two-occupants.toml", 120),
+        ("random-walk.toml", 1800),
+        ("walk-stop-walk.toml", 1800),
+        ("one-still-one-walking.toml", 1800),
     ] {
         let mut first = SimulatedSource::new(load_scene(file), FRAME_RATE_HZ, SEED).unwrap();
         let mut second = SimulatedSource::new(load_scene(file), FRAME_RATE_HZ, SEED).unwrap();

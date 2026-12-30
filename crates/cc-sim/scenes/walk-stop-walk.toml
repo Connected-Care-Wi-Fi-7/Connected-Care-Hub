@@ -1,0 +1,15 @@
+# One occupant walks for 15 s, slows to a stop and stands still for 30 s,
+# then sets off again and walks for the last 15 s.
+duration_ms = 60000
+
+[room]
+width_m = 5.0
+depth_m = 4.0
+
+[[occupants]]
+id = 1
+
+[occupants.route]
+seed = 2
+start = [1.0, 2.0]
+stops = [{ start_ms = 15000, duration_ms = 30000 }]

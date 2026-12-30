@@ -468,4 +468,96 @@ mod tests {
         assert_eq!(app.world().resource::<FeedName>().0, "Simulated feed");
         wait_for_frame(&mut app);
     }
+
+    fn seed_app() -> App {
+        let space = example_space();
+        let mut app = App::new();
+        app.add_plugins((BridgePlugin, ScenarioPlugin::new(space, None)));
+        let mut scenarios = app.world_mut().resource_mut::<Scenarios>();
+        scenarios.logs = test_logs();
+        scenarios.estimated = false;
+        app
+    }
+
+    #[test]
+    fn the_seed_box_is_filled_in_and_a_typed_seed_restarts_the_walk() {
+        let mut app = seed_app();
+        let random_walk = Scenario::Example(5);
+        assert_eq!(random_walk.label(), "Random walk");
+        app.world_mut()
+            .resource_mut::<Scenarios>()
+            .request(random_walk);
+        app.update();
+        let scenarios = app.world().resource::<Scenarios>();
+        assert_eq!(scenarios.route_seed(), Some(1));
+        assert_eq!(scenarios.seed_text, "1");
+        wait_for_frame(&mut app);
+
+        let mut scenarios = app.world_mut().resource_mut::<Scenarios>();
+        scenarios.seed_text = " 777 ".into();
+        assert!(scenarios.apply_seed_text());
+        assert_eq!(scenarios.route_seed(), Some(777));
+        app.update();
+        let scenarios = app.world().resource::<Scenarios>();
+        assert_eq!(scenarios.current, random_walk);
+        assert_eq!(scenarios.seed_text, "777");
+        assert_eq!(app.world().resource::<BridgeStats>().frames, 0, "restarted");
+        wait_for_frame(&mut app);
+
+        let mut scenarios = app.world_mut().resource_mut::<Scenarios>();
+        scenarios.seed_text = "not a seed".into();
+        assert!(!scenarios.apply_seed_text());
+        assert_eq!(scenarios.route_seed(), Some(777));
+    }
+
+    #[test]
+    fn new_seed_draws_a_different_short_seed_and_keeps_it_per_scene() {
+        let mut app = seed_app();
+        let random_walk = Scenario::Example(5);
+        app.world_mut()
+            .resource_mut::<Scenarios>()
+            .request(random_walk);
+        app.update();
+        let mut scenarios = app.world_mut().resource_mut::<Scenarios>();
+        scenarios.new_seed();
+        let seed = scenarios.route_seed().unwrap();
+        assert_ne!(seed, 1);
+        assert!(seed < NEW_SEED_LIMIT);
+        assert_eq!(scenarios.seed_text, seed.to_string());
+        app.update();
+        assert_eq!(app.world().resource::<Scenarios>().current, random_walk);
+
+        // Another scene keeps its own seed, and coming back keeps the new one.
+        let walk_stop_walk = Scenario::Example(6);
+        app.world_mut()
+            .resource_mut::<Scenarios>()
+            .request(walk_stop_walk);
+        app.update();
+        assert_eq!(app.world().resource::<Scenarios>().seed_text, "2");
+        app.world_mut()
+            .resource_mut::<Scenarios>()
+            .request(random_walk);
+        app.update();
+        assert_eq!(
+            app.world().resource::<Scenarios>().seed_text,
+            seed.to_string()
+        );
+    }
+
+    #[test]
+    fn scenes_without_a_route_have_no_seed() {
+        let mut app = seed_app();
+        app.world_mut()
+            .resource_mut::<Scenarios>()
+            .request(Scenario::Example(0));
+        app.update();
+        let mut scenarios = app.world_mut().resource_mut::<Scenarios>();
+        assert_eq!(scenarios.route_seed(), None);
+        assert_eq!(scenarios.seed_text, "");
+        scenarios.set_seed(5);
+        scenarios.new_seed();
+        assert_eq!(scenarios.route_seed(), None);
+        assert!(scenarios.requested.is_none(), "nothing restarts");
+        assert_eq!(scenarios.seed_of(Scenario::Demo), None);
+    }
 }

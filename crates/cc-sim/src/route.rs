@@ -37,8 +37,12 @@ pub(crate) struct RouteConfig {
     min_speed_m_s: f64,
     #[serde(default = "default_max_speed")]
     max_speed_m_s: f64,
+    #[serde(default = "default_min_accel")]
+    min_accel_m_s2: f64,
     #[serde(default = "default_accel")]
     max_accel_m_s2: f64,
+    #[serde(default = "default_decel")]
+    max_decel_m_s2: f64,
     #[serde(default = "default_turn_rate")]
     max_turn_rate_deg_s: f64,
     #[serde(default)]
@@ -65,8 +69,14 @@ fn default_min_speed() -> f64 {
 fn default_max_speed() -> f64 {
     1.4
 }
+fn default_min_accel() -> f64 {
+    0.3
+}
 fn default_accel() -> f64 {
     1.0
+}
+fn default_decel() -> f64 {
+    2.0
 }
 fn default_turn_rate() -> f64 {
     90.0
@@ -99,8 +109,14 @@ impl RouteConfig {
         {
             return Err("speeds must be finite and positive, with min_speed_m_s <= max_speed_m_s");
         }
-        if !positive(self.max_accel_m_s2) {
-            return Err("max_accel_m_s2 must be finite and positive");
+        if !positive(self.min_accel_m_s2)
+            || !positive(self.max_accel_m_s2)
+            || !positive(self.max_decel_m_s2)
+            || self.max_accel_m_s2 < self.min_accel_m_s2
+            || self.max_decel_m_s2 < self.max_accel_m_s2
+        {
+            return Err("accelerations must be finite and positive, with \
+                 min_accel_m_s2 <= max_accel_m_s2 <= max_decel_m_s2");
         }
         if !positive(self.max_turn_rate_deg_s) {
             return Err("max_turn_rate_deg_s must be finite and positive");
@@ -133,25 +149,12 @@ impl RouteConfig {
         Ok(())
     }
 
-    /// The fastest the walker may go during the segment from `start_ms` to
-    /// `end_ms`: zero within a stop, and rising at `max_accel_m_s2` from the
-    /// scene start and from the end of each stop, falling to zero before each stop.
-    fn speed_cap(&self, start_ms: u64, end_ms: u64) -> f64 {
-        let accel = self.max_accel_m_s2;
-        let seconds = |ms: u64| ms as f64 / 1_000.0;
-        let mut cap = accel * seconds(start_ms);
-        for stop in &self.stops {
-            let stop_end = stop.start_ms + stop.duration_ms;
-            let limit = if end_ms <= stop.start_ms {
-                accel * seconds(stop.start_ms - end_ms)
-            } else if start_ms >= stop_end {
-                accel * seconds(start_ms - stop_end)
-            } else {
-                0.0
-            };
-            cap = cap.min(limit);
-        }
-        cap
+    /// Draws seeded rates for speeding up and slowing down: speeding up from
+    /// `min_accel_m_s2` to `max_accel_m_s2`, then slowing from that rate to
+    /// `max_decel_m_s2`, so a walker never slows more gently than it sped up.
+    fn rates(&self, rng: &mut Rng) -> [f64; 2] {
+        let speeding_up = rng.between(self.min_accel_m_s2, self.max_accel_m_s2);
+        [speeding_up, rng.between(speeding_up, self.max_decel_m_s2)]
     }
 
     /// Expands the route into keyframes every [`STEP_MS`], ending at `duration_ms`.
@@ -169,8 +172,21 @@ impl RouteConfig {
         self.validate(room, duration_ms)
             .map_err(RouteError::Invalid)?;
         let margin = self.wall_margin_m;
+        let mut rng = Rng(mix64(self.seed) ^ mix64(id));
+        // One pair for the scene start and one for each restart after a stop.
+        // A stop is slowed into at the slowing rate of the pair before it.
+        let pairs: Vec<[f64; 2]> = (0..=self.stops.len())
+            .map(|_| self.rates(&mut rng))
+            .collect();
+        let start_accel = pairs[0][0];
+        let ramps = pairs
+            .windows(2)
+            .map(|pair| [pair[0][1], pair[1][0]])
+            .collect();
         let walk = Walk {
             route: self,
+            start_accel,
+            ramps,
             bounds: [
                 [margin, room.width_m - margin],
                 [margin, room.depth_m - margin],
@@ -178,7 +194,6 @@ impl RouteConfig {
             max_turn: self.max_turn_rate_deg_s.to_radians(),
             duration_ms,
         };
-        let mut rng = Rng(mix64(self.seed) ^ mix64(id));
         // Set off roughly towards the middle of the room, so a start by a wall
         // does not face straight into it.
         let inwards =
@@ -187,10 +202,12 @@ impl RouteConfig {
         let offset = rng.between(-PI / 3.0, PI / 3.0);
         // Prefer the random heading, but fall back towards facing the middle if
         // the walker could not turn away from a nearby wall in time.
+        let accel = start_accel;
         let walker_facing = |offset: f64| Walker {
             position: self.start,
             heading: wrap(inwards + offset),
             pace,
+            accel,
         };
         let mut walker = [offset, offset / 2.0, 0.0]
             .into_iter()
@@ -215,6 +232,12 @@ impl RouteConfig {
             let end_ms = walk.step_end(start_ms);
             if start_ms >= next_wander_ms {
                 target_pace = rng.between(self.min_speed_m_s, self.max_speed_m_s);
+                let [speeding_up, slowing] = self.rates(&mut rng);
+                walker.accel = if target_pace > walker.pace {
+                    speeding_up
+                } else {
+                    slowing
+                };
                 wander_turn = rng.between(-WANDER_TURN_SHARE, WANDER_TURN_SHARE) * walk.max_turn;
                 let wait = rng.between(WANDER_MS.0, WANDER_MS.1) as u64;
                 next_wander_ms = start_ms + wait;
@@ -254,12 +277,15 @@ impl RouteConfig {
     }
 }
 
-/// Where the walker is, which way it faces and the speed it is settling on.
+/// Where the walker is, which way it faces, the speed it is settling on and
+/// how quickly it is changing to that speed.
 #[derive(Clone, Copy)]
 struct Walker {
     position: [f64; 2],
     heading: f64,
     pace: f64,
+    /// Rate of the current change of pace, in metres per second squared.
+    accel: f64,
 }
 
 /// How the heading changes during one step.
@@ -274,6 +300,10 @@ enum Turn {
 /// One route's fixed walking limits.
 struct Walk<'a> {
     route: &'a RouteConfig,
+    /// Rate of speeding up from rest at the scene start.
+    start_accel: f64,
+    /// Rates of slowing into and speeding up out of each stop, in stop order.
+    ramps: Vec<[f64; 2]>,
     bounds: [[f64; 2]; 2],
     max_turn: f64,
     duration_ms: u64,
@@ -284,13 +314,31 @@ impl Walk<'_> {
         (start_ms + STEP_MS).min(self.duration_ms)
     }
 
+    /// The fastest the walker may go during the step from `start_ms`: zero
+    /// within a stop, rising from the scene start and the end of each stop, and
+    /// falling to zero before each stop, each at its own seeded rate.
     fn cap(&self, start_ms: u64) -> f64 {
-        self.route.speed_cap(start_ms, self.step_end(start_ms))
+        let end_ms = self.step_end(start_ms);
+        let seconds = |ms: u64| ms as f64 / 1_000.0;
+        let mut cap = self.start_accel * seconds(start_ms);
+        for (stop, [slow, speed_up]) in self.route.stops.iter().zip(&self.ramps) {
+            let stop_end = stop.start_ms + stop.duration_ms;
+            let limit = if end_ms <= stop.start_ms {
+                slow * seconds(stop.start_ms - end_ms)
+            } else if start_ms >= stop_end {
+                speed_up * seconds(start_ms - stop_end)
+            } else {
+                0.0
+            };
+            cap = cap.min(limit);
+        }
+        cap
     }
 
     /// Moves the walker through the step starting at `start_ms`. A walker
     /// held still by the speed cap does not change at all. Otherwise the pace
-    /// moves towards `target_pace` by at most one step of acceleration.
+    /// moves towards `target_pace` at the walker's rate, or slows at the
+    /// maximum rate while turning away from a wall.
     fn advance(&self, walker: &Walker, turn: Turn, target_pace: f64, start_ms: u64) -> Walker {
         let dt = (self.step_end(start_ms) - start_ms) as f64 / 1_000.0;
         let speed = walker.pace.min(self.cap(start_ms));
@@ -303,7 +351,11 @@ impl Walk<'_> {
             next.heading = wrap(walker.heading + change);
             next.position[0] += speed * dt * next.heading.cos();
             next.position[1] += speed * dt * next.heading.sin();
-            let pace_step = self.route.max_accel_m_s2 * dt;
+            let accel = match turn {
+                Turn::Rate(_) => walker.accel,
+                Turn::Full(_) => self.route.max_decel_m_s2,
+            };
+            let pace_step = accel * dt;
             next.pace += (target_pace - walker.pace).clamp(-pace_step, pace_step);
         }
         next

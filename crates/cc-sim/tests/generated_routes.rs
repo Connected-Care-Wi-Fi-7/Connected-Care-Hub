@@ -13,7 +13,9 @@ struct Limits {
     margin_m: f64,
     min_speed: f64,
     max_speed: f64,
+    min_accel: f64,
     accel: f64,
+    decel: f64,
     turn_rate_deg: f64,
     /// Stop start and end times in seconds.
     stops: Vec<(f64, f64)>,
@@ -45,7 +47,9 @@ impl Limits {
             wall_margin_m = {}
             min_speed_m_s = {}
             max_speed_m_s = {}
+            min_accel_m_s2 = {}
             max_accel_m_s2 = {}
+            max_decel_m_s2 = {}
             max_turn_rate_deg_s = {}
             stops = [{}]",
             self.width_m,
@@ -55,7 +59,9 @@ impl Limits {
             self.margin_m,
             self.min_speed,
             self.max_speed,
+            self.min_accel,
             self.accel,
+            self.decel,
             self.turn_rate_deg,
             stops.join(", ")
         )
@@ -64,7 +70,7 @@ impl Limits {
     /// Whether a segment starting at `time_s` may be slower than the minimum
     /// walking speed, because the occupant is starting, stopping or stopped.
     fn may_be_slow(&self, time_s: f64) -> bool {
-        let ramp = self.min_speed / self.accel + 2.0 * STEP_S;
+        let ramp = self.min_speed / self.min_accel + 2.0 * STEP_S;
         time_s < ramp
             || self
                 .stops
@@ -109,9 +115,10 @@ impl Limits {
                 "{label}: {speed} m/s at {time_s} s is below the walking range"
             );
             if index > 0 {
-                let change = (speed - segments[index - 1].1).abs() / STEP_S;
+                let change = (speed - segments[index - 1].1) / STEP_S;
+                let limit = if change > 0.0 { self.accel } else { self.decel };
                 assert!(
-                    change <= self.accel + 1e-6,
+                    change.abs() <= limit + 1e-6,
                     "{label}: {change} m/s² at {time_s} s"
                 );
             }
@@ -133,7 +140,9 @@ fn defaults() -> Limits {
         margin_m: 0.3,
         min_speed: 0.5,
         max_speed: 1.4,
+        min_accel: 0.3,
         accel: 1.0,
+        decel: 2.0,
         turn_rate_deg: 90.0,
         stops: vec![(20.0, 35.0)],
     }
@@ -269,6 +278,8 @@ fn rejects_invalid_routes() {
         ("min_speed_m_s = 0.5", "min_speed_m_s = 0"),
         ("min_speed_m_s = 0.5", "min_speed_m_s = 2"),
         ("max_accel_m_s2 = 1", "max_accel_m_s2 = 0"),
+        ("min_accel_m_s2 = 0.3", "min_accel_m_s2 = 1.5"),
+        ("max_decel_m_s2 = 2", "max_decel_m_s2 = 0.5"),
         ("max_turn_rate_deg_s = 90", "max_turn_rate_deg_s = nan"),
         // A U-turn at 1.4 m/s and 30°/s needs 5.3 m.
         ("max_turn_rate_deg_s = 90", "max_turn_rate_deg_s = 30"),
@@ -290,4 +301,48 @@ fn rejects_invalid_routes() {
         error(&overlapping),
         Error::InvalidRoute { id: 1, .. }
     ));
+}
+
+#[test]
+fn seeds_start_and_stop_at_different_rates() {
+    let limits = defaults();
+    // Each speed is capped by the ramp, so speed over time gives its rate.
+    let rates = |seed| {
+        let scene = route_scene(&limits.scene(seed, [2.5, 2.0], 60_000));
+        let frames = &scene.occupants()[0].keyframes;
+        let speed = |index: usize| {
+            let (a, b) = (&frames[index], &frames[index + 1]);
+            (b.x_m - a.x_m).hypot(b.y_m - a.y_m) / STEP_S
+        };
+        // The step from 50 to 100 ms runs at the start rate × 0.05 s, and the
+        // step ending 50 ms before the stop at the slowing rate × 0.05 s.
+        let before_stop = (20_000 / 50) - 2;
+        (speed(1) / STEP_S, speed(before_stop) / STEP_S)
+    };
+    let all: Vec<(f64, f64)> = (0..50).map(rates).collect();
+    for &(start, stop) in &all {
+        assert!(
+            (0.3 - 1e-9..=1.0 + 1e-9).contains(&start),
+            "start rate {start}"
+        );
+        assert!(
+            stop >= start - 1e-9 && stop <= 2.0 + 1e-9,
+            "stop {stop} after start {start}"
+        );
+    }
+    let spread = |rate: fn(&(f64, f64)) -> f64| {
+        all.iter()
+            .map(rate)
+            .fold((f64::MAX, 0.0_f64), |(l, h), r| (l.min(r), h.max(r)))
+    };
+    let (low, high) = spread(|pair| pair.0);
+    assert!(
+        low < 0.4 && high > 0.9,
+        "start rates only span {low} to {high}"
+    );
+    let (low, high) = spread(|pair| pair.1);
+    assert!(
+        low < 0.8 && high > 1.5,
+        "stop rates only span {low} to {high}"
+    );
 }

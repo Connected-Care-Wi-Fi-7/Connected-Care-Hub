@@ -27,7 +27,7 @@ pub(crate) struct Room {
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct RouteConfig {
-    seed: u64,
+    pub(crate) seed: u64,
     start: [f64; 2],
     #[serde(default = "default_height")]
     height_m: f64,

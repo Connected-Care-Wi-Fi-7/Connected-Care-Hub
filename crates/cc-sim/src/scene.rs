@@ -14,6 +14,7 @@ const MAX_ROUTE_DURATION_MS: u64 = 3_600_000;
 pub struct Scene {
     duration_ms: u64,
     occupants: Vec<Occupant>,
+    route_seed: Option<u64>,
 }
 
 /// The scene as written in TOML, before validation.
@@ -134,6 +135,22 @@ impl Scene {
     /// # Errors
     /// Returns an error for malformed TOML or an invalid scene.
     pub fn from_toml(contents: &str) -> Result<Self, SceneLoadError> {
+        Self::parse(contents, None)
+    }
+
+    /// Parses and validates a scene from TOML text, generating every route
+    /// from `seed` instead of the seed written in the file.
+    ///
+    /// Each route still mixes the seed with its occupant ID, so occupants keep
+    /// walking different routes. Keyframe occupants are unchanged.
+    ///
+    /// # Errors
+    /// Returns an error for malformed TOML or an invalid scene.
+    pub fn from_toml_with_route_seed(contents: &str, seed: u64) -> Result<Self, SceneLoadError> {
+        Self::parse(contents, Some(seed))
+    }
+
+    fn parse(contents: &str, seed: Option<u64>) -> Result<Self, SceneLoadError> {
         let file: SceneFile = toml::from_str(contents)?;
         if file.duration_ms == 0
             || file
@@ -144,6 +161,7 @@ impl Scene {
             return Err(SceneLoadError::InvalidDuration);
         }
         let mut ids = HashSet::new();
+        let mut route_seed = None;
         let mut occupants = Vec::with_capacity(file.occupants.len());
         for occupant in file.occupants {
             if !ids.insert(occupant.id) {
@@ -151,7 +169,11 @@ impl Scene {
             }
             let keyframes = match (occupant.keyframes, occupant.route) {
                 (Some(keyframes), None) => keyframes,
-                (None, Some(route)) => {
+                (None, Some(mut route)) => {
+                    if let Some(seed) = seed {
+                        route.seed = seed;
+                    }
+                    route_seed = route_seed.or(Some(route.seed));
                     let room = file
                         .room
                         .as_ref()
@@ -202,7 +224,14 @@ impl Scene {
         Ok(Self {
             duration_ms: file.duration_ms,
             occupants,
+            route_seed,
         })
+    }
+
+    /// Returns the seed the first generated route was built from, or `None`
+    /// when every occupant follows keyframes.
+    pub fn route_seed(&self) -> Option<u64> {
+        self.route_seed
     }
 
     /// Returns the scene duration in milliseconds.

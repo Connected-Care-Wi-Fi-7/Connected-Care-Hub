@@ -204,3 +204,67 @@ fn fixed_seed_reproduces_every_frame_for_all_example_scenes() {
         }
     }
 }
+
+fn scene_text(file: &str) -> String {
+    let path = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("scenes")
+        .join(file);
+    std::fs::read_to_string(path).unwrap()
+}
+
+fn positions(scene: &Scene) -> Vec<(f64, f64)> {
+    scene
+        .occupants()
+        .iter()
+        .flat_map(|o| &o.keyframes)
+        .map(|k| (k.x_m, k.y_m))
+        .collect()
+}
+
+#[test]
+fn route_seed_reports_the_file_seed_or_none() {
+    assert_eq!(load_scene("random-walk.toml").route_seed(), Some(1));
+    assert_eq!(
+        load_scene("one-still-one-walking.toml").route_seed(),
+        Some(3)
+    );
+    assert_eq!(load_scene("walk.toml").route_seed(), None);
+}
+
+#[test]
+fn a_replacement_route_seed_changes_the_walk_repeatably() {
+    let text = scene_text("random-walk.toml");
+    let file = Scene::from_toml(&text).unwrap();
+    let same = Scene::from_toml_with_route_seed(&text, 1).unwrap();
+    assert_eq!(positions(&same), positions(&file));
+
+    let other = Scene::from_toml_with_route_seed(&text, 12_345).unwrap();
+    assert_eq!(other.route_seed(), Some(12_345));
+    assert_ne!(positions(&other), positions(&file));
+    let again = Scene::from_toml_with_route_seed(&text, 12_345).unwrap();
+    assert_eq!(positions(&again), positions(&other));
+}
+
+#[test]
+fn a_replacement_route_seed_leaves_keyframe_occupants_alone() {
+    let text = scene_text("one-still-one-walking.toml");
+    let file = Scene::from_toml(&text).unwrap();
+    let other = Scene::from_toml_with_route_seed(&text, 99).unwrap();
+    assert_eq!(positions_of(&other, 1), positions_of(&file, 1));
+    assert_ne!(positions_of(&other, 2), positions_of(&file, 2));
+    let walk = scene_text("walk.toml");
+    let walk_file = Scene::from_toml(&walk).unwrap();
+    let walk_seeded = Scene::from_toml_with_route_seed(&walk, 99).unwrap();
+    assert_eq!(walk_seeded.route_seed(), None);
+    assert_eq!(positions(&walk_seeded), positions(&walk_file));
+}
+
+fn positions_of(scene: &Scene, id: u64) -> Vec<(f64, f64)> {
+    scene
+        .occupants()
+        .iter()
+        .filter(|o| o.id == id)
+        .flat_map(|o| &o.keyframes)
+        .map(|k| (k.x_m, k.y_m))
+        .collect()
+}

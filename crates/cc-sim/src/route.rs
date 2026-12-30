@@ -2,7 +2,11 @@
 // Used once the generator is wired into the scene loader.
 #![allow(dead_code)]
 
+use std::f64::consts::{PI, TAU};
+
 use serde::Deserialize;
+
+use crate::signal::mix64;
 
 /// Time between generated keyframes, in milliseconds.
 pub(crate) const STEP_MS: u64 = 50;
@@ -150,5 +154,129 @@ impl RouteConfig {
             cap = cap.min(limit);
         }
         cap
+    }
+}
+
+/// Where the walker is, which way it faces and the speed it is settling on.
+#[derive(Clone, Copy)]
+struct Walker {
+    position: [f64; 2],
+    heading: f64,
+    pace: f64,
+}
+
+/// How the heading changes during one step.
+#[derive(Clone, Copy)]
+enum Turn {
+    /// Radians per second.
+    Rate(f64),
+    /// The full turn rate, towards +1 (anticlockwise) or -1.
+    Full(f64),
+}
+
+/// One route's fixed walking limits.
+struct Walk<'a> {
+    route: &'a RouteConfig,
+    bounds: [[f64; 2]; 2],
+    max_turn: f64,
+    duration_ms: u64,
+}
+
+impl Walk<'_> {
+    fn step_end(&self, start_ms: u64) -> u64 {
+        (start_ms + STEP_MS).min(self.duration_ms)
+    }
+
+    fn cap(&self, start_ms: u64) -> f64 {
+        self.route.speed_cap(start_ms, self.step_end(start_ms))
+    }
+
+    /// Moves the walker through the step starting at `start_ms`. A walker
+    /// held still by the speed cap does not change at all. Otherwise the pace
+    /// moves towards `target_pace` by at most one step of acceleration.
+    fn advance(&self, walker: &Walker, turn: Turn, target_pace: f64, start_ms: u64) -> Walker {
+        let dt = (self.step_end(start_ms) - start_ms) as f64 / 1_000.0;
+        let speed = walker.pace.min(self.cap(start_ms));
+        let mut next = *walker;
+        if speed > 0.0 {
+            let change = match turn {
+                Turn::Rate(rate) => rate.clamp(-self.max_turn, self.max_turn) * dt,
+                Turn::Full(side) => side * self.max_turn * dt,
+            };
+            next.heading = wrap(walker.heading + change);
+            next.position[0] += speed * dt * next.heading.cos();
+            next.position[1] += speed * dt * next.heading.sin();
+            let pace_step = self.route.max_accel_m_s2 * dt;
+            next.pace += (target_pace - walker.pace).clamp(-pace_step, pace_step);
+        }
+        next
+    }
+
+    /// Whether the floor ahead is at least a full-speed turning circle wide.
+    fn clear(&self, walker: &Walker) -> bool {
+        let diameter = 2.0 * self.route.max_speed_m_s / self.max_turn;
+        exit_distance(walker.position, walker.heading, self.bounds) >= diameter
+    }
+
+    /// The side of a full-rate turn from `start_ms` that stays inside the room
+    /// until the walker faces open floor, has turned half a circle or the scene ends.
+    fn escape(&self, walker: &Walker, start_ms: u64) -> Option<f64> {
+        [1.0, -1.0].into_iter().find(|&side| {
+            let (mut current, mut time_ms, mut turned) = (*walker, start_ms, 0.0);
+            // Take at least one step: open floor ahead says nothing about the side
+            // the walker is turning towards.
+            let mut first = true;
+            while (first || (turned < PI && !self.clear(&current))) && time_ms < self.duration_ms {
+                first = false;
+                let next = self.advance(
+                    &current,
+                    Turn::Full(side),
+                    self.route.min_speed_m_s,
+                    time_ms,
+                );
+                if !inside(next.position, self.bounds) {
+                    return false;
+                }
+                turned += wrap(next.heading - current.heading).abs();
+                current = next;
+                time_ms = self.step_end(time_ms);
+            }
+            true
+        })
+    }
+}
+
+/// Distance along `heading` from `position` to the edge of `bounds`.
+fn exit_distance(position: [f64; 2], heading: f64, bounds: [[f64; 2]; 2]) -> f64 {
+    let direction = [heading.cos(), heading.sin()];
+    (0..2)
+        .map(|axis| {
+            let [low, high] = bounds[axis];
+            match direction[axis] {
+                d if d > 0.0 => (high - position[axis]) / d,
+                d if d < 0.0 => (low - position[axis]) / d,
+                _ => f64::INFINITY,
+            }
+        })
+        .fold(f64::INFINITY, f64::min)
+}
+
+fn inside(position: [f64; 2], bounds: [[f64; 2]; 2]) -> bool {
+    (0..2).all(|axis| (bounds[axis][0]..=bounds[axis][1]).contains(&position[axis]))
+}
+
+/// Wraps an angle into [-π, π).
+fn wrap(angle: f64) -> f64 {
+    (angle + PI).rem_euclid(TAU) - PI
+}
+
+/// SplitMix64, the same generator the signal noise uses.
+struct Rng(u64);
+
+impl Rng {
+    fn between(&mut self, low: f64, high: f64) -> f64 {
+        self.0 = self.0.wrapping_add(0x9e37_79b9_7f4a_7c15);
+        let unit = (mix64(self.0) >> 11) as f64 / ((1_u64 << 53) as f64);
+        low + unit * (high - low)
     }
 }

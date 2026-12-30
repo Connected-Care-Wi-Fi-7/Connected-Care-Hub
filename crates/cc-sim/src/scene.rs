@@ -3,7 +3,11 @@ use std::{collections::HashSet, fs, io, path::Path};
 use serde::Deserialize;
 use thiserror::Error;
 
+use crate::route::{Room, RouteConfig, RouteError};
+
 const NANOS_PER_MILLISECOND: u64 = 1_000_000;
+/// The longest scene that may contain a generated route, one hour.
+const MAX_ROUTE_DURATION_MS: u64 = 3_600_000;
 
 /// A room scene whose duration and occupant paths have been validated.
 #[derive(Debug)]
@@ -17,6 +21,7 @@ pub struct Scene {
 #[serde(deny_unknown_fields)]
 struct SceneFile {
     duration_ms: u64,
+    room: Option<Room>,
     occupants: Vec<OccupantFile>,
 }
 
@@ -25,7 +30,8 @@ struct SceneFile {
 #[serde(deny_unknown_fields)]
 struct OccupantFile {
     id: u64,
-    keyframes: Vec<Keyframe>,
+    keyframes: Option<Vec<Keyframe>>,
+    route: Option<RouteConfig>,
 }
 
 /// One synthetic occupant and their path through the scene.
@@ -34,6 +40,8 @@ pub struct Occupant {
     /// Numeric ID, unique within the scene.
     pub id: u64,
     /// Poses in increasing time order, including the scene start and end.
+    ///
+    /// A generated route is expanded into a keyframe every 50 ms.
     pub keyframes: Vec<Keyframe>,
 }
 
@@ -87,6 +95,28 @@ pub enum SceneLoadError {
     /// An occupant's keyframe has a non-finite coordinate or an invalid height.
     #[error("occupant {0} at {1} ms must have finite coordinates and a finite, positive height")]
     InvalidPose(u64, u64),
+    /// An occupant has both or neither of `keyframes` and `route`.
+    #[error("occupant {0} must have exactly one of keyframes or route")]
+    InvalidMovement(u64),
+    /// An occupant has a route but the scene has no `[room]` table.
+    #[error("occupant {0} has a route, so the scene needs a [room] table")]
+    MissingRoom(u64),
+    /// A route or the room it walks in has an invalid parameter.
+    #[error("occupant {id} has an invalid route: {reason}")]
+    InvalidRoute {
+        /// Numeric ID of the occupant.
+        id: u64,
+        /// The rule the route breaks.
+        reason: &'static str,
+    },
+    /// The route generator could not keep the occupant inside the room.
+    #[error("occupant {id}'s route could not stay inside the room after {time_ms} ms")]
+    RouteLeftRoom {
+        /// Numeric ID of the occupant.
+        id: u64,
+        /// Milliseconds since the start of the scene.
+        time_ms: u64,
+    },
 }
 
 impl Scene {
@@ -119,7 +149,34 @@ impl Scene {
             if !ids.insert(occupant.id) {
                 return Err(SceneLoadError::DuplicateOccupant(occupant.id));
             }
-            let keyframes = occupant.keyframes;
+            let keyframes = match (occupant.keyframes, occupant.route) {
+                (Some(keyframes), None) => keyframes,
+                (None, Some(route)) => {
+                    let room = file
+                        .room
+                        .as_ref()
+                        .ok_or(SceneLoadError::MissingRoom(occupant.id))?;
+                    if file.duration_ms > MAX_ROUTE_DURATION_MS {
+                        return Err(SceneLoadError::InvalidRoute {
+                            id: occupant.id,
+                            reason: "a scene with a route must last at most one hour",
+                        });
+                    }
+                    route
+                        .generate(occupant.id, room, file.duration_ms)
+                        .map_err(|error| match error {
+                            RouteError::Invalid(reason) => SceneLoadError::InvalidRoute {
+                                id: occupant.id,
+                                reason,
+                            },
+                            RouteError::LeftRoom(time_ms) => SceneLoadError::RouteLeftRoom {
+                                id: occupant.id,
+                                time_ms,
+                            },
+                        })?
+                }
+                _ => return Err(SceneLoadError::InvalidMovement(occupant.id)),
+            };
             if keyframes.first().map(|frame| frame.time_ms) != Some(0)
                 || keyframes.last().map(|frame| frame.time_ms) != Some(file.duration_ms)
                 || keyframes

@@ -1,12 +1,10 @@
 //! Seeded walking routes that expand into dense keyframes.
-// Used once the generator is wired into the scene loader.
-#![allow(dead_code)]
 
 use std::f64::consts::{PI, TAU};
 
 use serde::Deserialize;
 
-use crate::signal::mix64;
+use crate::{Keyframe, signal::mix64};
 
 /// Time between generated keyframes, in milliseconds.
 pub(crate) const STEP_MS: u64 = 50;
@@ -154,6 +152,105 @@ impl RouteConfig {
             cap = cap.min(limit);
         }
         cap
+    }
+
+    /// Expands the route into keyframes every [`STEP_MS`], ending at `duration_ms`.
+    ///
+    /// The walker wanders until a wall is near. Before each wandering step it
+    /// checks that a full-rate turn, slowing to the minimum speed, could still
+    /// follow inside the room; if not, it makes that turn, which it has already
+    /// checked, until it faces open floor or has turned half a circle.
+    pub(crate) fn generate(
+        &self,
+        id: u64,
+        room: &Room,
+        duration_ms: u64,
+    ) -> Result<Vec<Keyframe>, RouteError> {
+        self.validate(room, duration_ms)
+            .map_err(RouteError::Invalid)?;
+        let margin = self.wall_margin_m;
+        let walk = Walk {
+            route: self,
+            bounds: [
+                [margin, room.width_m - margin],
+                [margin, room.depth_m - margin],
+            ],
+            max_turn: self.max_turn_rate_deg_s.to_radians(),
+            duration_ms,
+        };
+        let mut rng = Rng(mix64(self.seed) ^ mix64(id));
+        // Set off roughly towards the middle of the room, so a start by a wall
+        // does not face straight into it.
+        let inwards =
+            (room.depth_m / 2.0 - self.start[1]).atan2(room.width_m / 2.0 - self.start[0]);
+        let pace = rng.between(self.min_speed_m_s, self.max_speed_m_s);
+        let offset = rng.between(-PI / 3.0, PI / 3.0);
+        // Prefer the random heading, but fall back towards facing the middle if
+        // the walker could not turn away from a nearby wall in time.
+        let walker_facing = |offset: f64| Walker {
+            position: self.start,
+            heading: wrap(inwards + offset),
+            pace,
+        };
+        let mut walker = [offset, offset / 2.0, 0.0]
+            .into_iter()
+            .map(walker_facing)
+            .find(|walker| walk.escape(walker, 0).is_some())
+            .unwrap_or_else(|| walker_facing(0.0));
+        let mut target_pace = walker.pace;
+        let mut wander_turn = 0.0;
+        let mut next_wander_ms = 0;
+        // The turn direction of a manoeuvre in progress and how far it has turned.
+        let mut escape: Option<(f64, f64)> = None;
+
+        let keyframe = |time_ms, [x_m, y_m]: [f64; 2]| Keyframe {
+            time_ms,
+            x_m,
+            y_m,
+            height_m: self.height_m,
+        };
+        let mut keyframes = vec![keyframe(0, walker.position)];
+        let mut start_ms = 0;
+        while start_ms < duration_ms {
+            let end_ms = walk.step_end(start_ms);
+            if start_ms >= next_wander_ms {
+                target_pace = rng.between(self.min_speed_m_s, self.max_speed_m_s);
+                wander_turn = rng.between(-WANDER_TURN_SHARE, WANDER_TURN_SHARE) * walk.max_turn;
+                let wait = rng.between(WANDER_MS.0, WANDER_MS.1) as u64;
+                next_wander_ms = start_ms + wait;
+            }
+            if escape.is_none() {
+                let next = walk.advance(&walker, Turn::Rate(wander_turn), target_pace, start_ms);
+                // Nothing moves while the speed cap is zero, so there is nothing to check.
+                let still = walk.cap(start_ms) == 0.0;
+                if still
+                    || (inside(next.position, walk.bounds) && walk.escape(&next, end_ms).is_some())
+                {
+                    walker = next;
+                } else {
+                    // The previous step checked that this turn is possible.
+                    let side = walk.escape(&walker, start_ms).unwrap_or(1.0);
+                    escape = Some((side, 0.0));
+                }
+            }
+            if let Some((side, turned)) = escape {
+                let next = walk.advance(&walker, Turn::Full(side), self.min_speed_m_s, start_ms);
+                let turned = turned + wrap(next.heading - walker.heading).abs();
+                walker = next;
+                target_pace = self.min_speed_m_s;
+                escape = (turned < PI && !walk.clear(&walker)).then_some((side, turned));
+                if escape.is_none() {
+                    // Pick a fresh pace and curve once clear of the wall.
+                    next_wander_ms = end_ms;
+                }
+            }
+            if !inside(walker.position, walk.bounds) {
+                return Err(RouteError::LeftRoom(start_ms));
+            }
+            keyframes.push(keyframe(end_ms, walker.position));
+            start_ms = end_ms;
+        }
+        Ok(keyframes)
     }
 }
 

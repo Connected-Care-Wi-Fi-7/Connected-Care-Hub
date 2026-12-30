@@ -230,15 +230,14 @@ pub(crate) fn load(
     Ok((space, launch, name))
 }
 
-/// A built-in example scene in `space`, through the real stages when
+/// A loaded example scene in `space`, through the real stages when
 /// `estimated`, otherwise scripted replay. Alert logs go under `logs`.
 pub(crate) fn example(
-    scene: &str,
+    scene: Scene,
     space: SpaceConfig,
     estimated: bool,
     logs: &Path,
 ) -> Result<Launch> {
-    let scene = Scene::from_toml(scene)?;
     if !estimated {
         let (config, _) = cc_pipeline::parse_pipeline_config(EXAMPLE_PLUGINS)?;
         return Ok(prepare_scripted(config, scene, space, 30, 42)?.1);
@@ -541,7 +540,8 @@ mod tests {
     #[test]
     fn fall_example_through_the_real_stages_raises_one_open_possible_fall() {
         let logs = temp_logs("real-fall");
-        let fall = include_str!("../../../crates/cc-sim/scenes/fall.toml");
+        let fall =
+            Scene::from_toml(include_str!("../../../crates/cc-sim/scenes/fall.toml")).unwrap();
         let launch = example(fall, example_space(), true, &logs).unwrap();
         assert!(matches!(launch, Launch::RealStages { .. }));
         let mut app = App::new();
@@ -585,7 +585,8 @@ mod tests {
 
     #[test]
     fn real_stage_examples_draw_the_alert_zones_and_the_receiver() {
-        let fall = include_str!("../../../crates/cc-sim/scenes/fall.toml");
+        let fall =
+            Scene::from_toml(include_str!("../../../crates/cc-sim/scenes/fall.toml")).unwrap();
         let launch = example(fall, example_space(), true, &temp_logs("overlay")).unwrap();
         let overlay = StageOverlay::of(&launch);
         let names: Vec<_> = overlay
@@ -608,7 +609,8 @@ mod tests {
 
     #[test]
     fn scripted_examples_still_replay_without_the_real_stages() {
-        let fall = include_str!("../../../crates/cc-sim/scenes/fall.toml");
+        let fall =
+            Scene::from_toml(include_str!("../../../crates/cc-sim/scenes/fall.toml")).unwrap();
         let launch = example(fall, example_space(), false, &temp_logs("scripted")).unwrap();
         assert!(matches!(launch, Launch::Scripted { .. }));
         assert_eq!(StageOverlay::of(&launch), StageOverlay::default());

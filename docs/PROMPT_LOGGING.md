@@ -25,7 +25,7 @@ git switch main
 git pull
 ```
 
-If `git pull` stops with "untracked working tree files would be overwritten" for `.claude/settings.json`, `.codex/hooks.json` or `.cursor/hooks.json`, you have a personal copy from before. Move any settings you want to keep into `.claude/settings.local.json` (Claude Code) or your user-level config, delete the file and pull again.
+If `git pull` stops with "untracked working tree files would be overwritten" for `.agents/hooks.json`, `.claude/settings.json`, `.codex/hooks.json` or `.cursor/hooks.json`, you have a personal copy from before. Move that file outside the repository and pull again. Keep personal settings in `.claude/settings.local.json` (Claude Code) or your user-level config.
 
 ### 3. Remove the old set-up, if you had it
 
@@ -35,6 +35,7 @@ If you ever ran `cc-prompt-log install`, open `.claude/settings.local.json` and 
 
 | Agent | Where it works | What to do |
 | --- | --- | --- |
+| Google Antigravity | CLI (tested with 1.6.1), App and IDE (untested) | Open the repository root and trust the workspace. Check for `cc-prompt-log` in `/hooks` in the CLI or under Customizations → Hooks in the IDE |
 | Claude Code | CLI, Claude desktop app (Code), VS Code and JetBrains extensions | Open the repository folder. Approve the project hooks if asked |
 | Codex | CLI; the Codex app and IDE extension run the same hooks but are not tested yet | Trust the project when asked. Then run `/hooks` and trust the prompt-log hook. Codex runs no project hooks until both are done |
 | Cursor | Cursor editor (not tested yet) | `python` (not only `python3`) must run Python 3. On macOS and Linux, check with `python --version` |
@@ -61,6 +62,7 @@ The last line of your file must hold `"prompt":"ping"`. Your file is `ai-logs/<y
 | --- | --- |
 | The agent shows a hook error mentioning `python` | Python 3 is missing from PATH. Go back to step 1 |
 | No error and no line, in Codex | The project or the hook is not trusted. Run `/hooks` |
+| No line in Antigravity | Check the workspace hook is enabled. Older versions may omit `lastUserInput`. Update Antigravity and retry with a text prompt |
 | No error and no line, in any agent | Restart the agent. Check you opened the repository itself: logging only happens in a repository with an `ai-logs/` folder |
 | Every prompt appears twice | The old `cc-prompt-log` entries are still in `.claude/settings.local.json`. See step 3 |
 | The line goes to the wrong file | Set `git config user.name` to your name, or set the `CC_PROMPT_LOG_NAME` environment variable |
@@ -73,11 +75,14 @@ Only agents that run project hooks can log. Chats on claude.ai, the chat tab of 
 
 | Agent | File | Hook | Runs |
 | --- | --- | --- | --- |
+| Google Antigravity | `.agents/hooks.json` | `PreInvocation` | `python3` or `python`, from `.agents/` |
 | Claude Code | `.claude/settings.json` | `UserPromptSubmit`, and `PreToolUse` on the `Agent`/`Task` tool for subagent prompts | `python3`, or `python` when `python3` is missing or is the Windows Store stub |
 | Codex | `.codex/hooks.json` | `UserPromptSubmit` | Same as Claude Code; on Windows, `python` through PowerShell |
 | Cursor | `.cursor/hooks.json` | `beforeSubmitPrompt` | `python`, from the workspace root |
 
-Cursor also runs the hooks in `.claude/settings.json`; the script ignores those calls, so Cursor prompts are logged once. If the script fails, the agent shows a hook error, but your prompt still goes through.
+[Antigravity](https://antigravity.google/docs/hooks/) sends the latest user input before each model call. The logger takes only the first call (`invocationNum` zero) of each top-level turn. Send `ping` twice in the same conversation to check that each submission adds one line. The agent is always `antigravity`, whichever model you choose.
+
+Cursor also runs the hooks in `.claude/settings.json`. The script ignores those calls, so Cursor prompts are logged once. If the script fails, your prompt still goes through.
 
 To test the script:
 
@@ -96,10 +101,10 @@ python3 -m unittest discover -s scripts -p "test_prompt_log.py"
 | Field | Meaning |
 | --- | --- |
 | `ts` | UTC time of the prompt |
-| `agent` | `claude`, `codex` or `cursor` |
+| `agent` | `antigravity`, `claude`, `codex` or `cursor` |
 | `kind` | `prompt` if you typed it, `subagent` if an agent wrote it for one of its subagents |
 | `session` | The agent's session or conversation id |
-| `model` | The model, when the agent reports it. Codex and Cursor do; Claude Code only does for subagents given a model |
+| `model` | The model, when the agent reports it. Antigravity, Codex and Cursor do. Claude Code only does for subagents given a model |
 | `branch`, `last_commit`, `dirty_files` | Git context: current branch, last commit subject, uncommitted files (not counting the logs) |
 | `prompt` | The prompt as sent. The Claude desktop app wraps it in thread markup; only your own message is kept. Turns the agent injects itself, such as task notifications, are not logged |
 

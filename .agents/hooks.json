@@ -1,0 +1,11 @@
+{
+  "cc-prompt-log": {
+    "PreInvocation": [
+      {
+        "type": "command",
+        "command": "python3 ../scripts/prompt-log.py antigravity || python ../scripts/prompt-log.py antigravity",
+        "timeout": 10
+      }
+    ]
+  }
+}

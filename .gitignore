@@ -57,6 +57,8 @@ Desktop.ini
 
 # --- AI coding tools (local state only; shared rules live in AGENTS.md) ---
 # Only the shared prompt-log hook configs are committed (docs/PROMPT_LOGGING.md).
+.agents/*
+!.agents/hooks.json
 .claude/*
 !.claude/settings.json
 .codex/*

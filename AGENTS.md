@@ -81,7 +81,7 @@ These are hard requirements (FR-05 local edge processing, FR-06 privacy-first te
 - Any listener binds to `127.0.0.1` only, never `0.0.0.0`.
 - Before adding a dependency, check that it does not pull in network clients. Mention every new dependency in the PR description.
 - Never commit real CSI captures (`*.pcap`, `*.pcapng`, anything under `/data/`), recordings of real people, names, room numbers or anything else that could identify a person.
-- Never commit large data files, `.env` files, secrets, or local tool folders such as `.claude/`. The only exceptions are the shared prompt-log hook configs `.claude/settings.json`, `.codex/hooks.json` and `.cursor/hooks.json`.
+- Never commit large data files, `.env` files, secrets, or local tool folders such as `.claude/`. The only exceptions are the shared prompt-log hook configs `.agents/hooks.json`, `.claude/settings.json`, `.codex/hooks.json` and `.cursor/hooks.json`.
 - Use simulated data by default. A public dataset may only be used after it has an entry in `docs/DATA_PROVENANCE.md`.
 - Results measured on the simulator must be described as "simulator-verified", never as "hardware-verified".
 

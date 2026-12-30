@@ -1,9 +1,8 @@
 #!/usr/bin/env python3
 """Logs one AI agent prompt to ai-logs/<member>.jsonl.
 
-Called by the hook configs in .claude/settings.json, .codex/hooks.json and
-.cursor/hooks.json as "prompt-log.py <claude|codex|cursor>", with the hook
-payload on stdin. Standard library only: no install step, no network calls.
+Workspace hooks run "prompt-log.py <agent>" with the hook payload on stdin.
+Standard library only: no install step, no network calls.
 
 Never blocks or changes the prompt: it always exits 0 and reports problems on
 stderr. See docs/PROMPT_LOGGING.md.
@@ -17,7 +16,7 @@ import subprocess
 import sys
 
 LOG_DIR = "ai-logs"
-AGENTS = ("claude", "codex", "cursor")
+AGENTS = ("claude", "codex", "cursor", "antigravity")
 
 # Turns agents inject as user prompts that the member did not type.
 INJECTED = ("<task-notification>", "<local-command-caveat>")
@@ -72,6 +71,18 @@ def member_text(prompt):
 
 def parse(agent, payload):
     """Returns (kind, prompt, session, model, cwd), or None if nothing to log."""
+    if agent == "antigravity":
+        # PreInvocation repeats the last user input on every model call.
+        if payload.get("hookEventName") != "PreInvocation" or payload.get("invocationNum") != 0:
+            return None
+        session = text(payload, "conversationId")
+        root = text(payload, "rootConversationId")
+        if root and root != session:
+            return None
+        prompt = text(payload, "lastUserInput")
+        if not prompt or not prompt.strip():
+            return None
+        return ("prompt", prompt, session, text(payload, "modelName"), text(payload, "cwd"))
     if agent == "claude":
         # Cursor also runs the hooks in .claude/settings.json. It logs
         # through .cursor/hooks.json, so skip its copy here.
@@ -170,6 +181,8 @@ def main(argv):
         sys.stderr.write("prompt-log: prompt not logged (%s)\n" % e)
     if agent == "cursor":
         sys.stdout.write('{"continue":true}\n')
+    elif agent == "antigravity":
+        sys.stdout.write('{}\n')
     return 0
 
 

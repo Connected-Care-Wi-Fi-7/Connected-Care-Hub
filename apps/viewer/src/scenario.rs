@@ -23,7 +23,7 @@ use crate::{
 
 /// The `cc-sim` example scenes, built into the viewer so the menu works from
 /// any directory.
-const EXAMPLES: [(&str, &str); 5] = [
+const EXAMPLES: [(&str, &str); 8] = [
     (
         "Walk",
         include_str!("../../../crates/cc-sim/scenes/walk.toml"),
@@ -43,6 +43,18 @@ const EXAMPLES: [(&str, &str); 5] = [
     (
         "Two occupants",
         include_str!("../../../crates/cc-sim/scenes/two-occupants.toml"),
+    ),
+    (
+        "Random walk",
+        include_str!("../../../crates/cc-sim/scenes/random-walk.toml"),
+    ),
+    (
+        "Walk, stop, walk",
+        include_str!("../../../crates/cc-sim/scenes/walk-stop-walk.toml"),
+    ),
+    (
+        "One still, one walking",
+        include_str!("../../../crates/cc-sim/scenes/one-still-one-walking.toml"),
     ),
 ];
 

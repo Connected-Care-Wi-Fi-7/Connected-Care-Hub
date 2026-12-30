@@ -4,16 +4,20 @@
 
 ## Run an example scene
 
-The `crates/cc-sim/scenes/` directory contains four TOML files.
+The `crates/cc-sim/scenes/` directory contains these TOML files.
 
 | File | Scripted movement | Duration |
 | --- | --- | --- |
 | `walk.toml` | One occupant walks horizontally and turns a corner at standing height. | 4 s |
+| `viewer-walk.toml` | One occupant pauses, walks at a steady pace and stops at a cell centre. | 18 s |
 | `sit.toml` | One occupant stands, lowers over one second, and stays seated. | 3 s |
 | `fall.toml` | One occupant stands, drops over 250 ms with a horizontal shift, and stays low. | 3 s |
 | `two-occupants.toml` | Two occupants walk along distinct paths with overlapping movement. | 4 s |
+| `random-walk.toml` | One occupant walks a generated route (v4). | 60 s |
+| `walk-stop-walk.toml` | One occupant walks, stands still for 30 s, then walks again (v4). | 60 s |
+| `one-still-one-walking.toml` | One occupant stands still while another walks a generated route (v4). | 60 s |
 
-From the repository root, run `cargo test -p cc-sim --test example_scenes` to exercise all four scenes. In Rust code, load a scene, construct `SimulatedSource` with a rate and seed, then read frames through the `CsiSource` trait. The example below runs as a `cc-sim` documentation test and locates the walking scene relative to the crate directory. To use it from another crate, pass your own scene path to `Scene::load`, as shown below.
+From the repository root, run `cargo test -p cc-sim --test example_scenes` to exercise the scenes. In Rust code, load a scene, construct `SimulatedSource` with a rate and seed, then read frames through the `CsiSource` trait. The example below runs as a `cc-sim` documentation test and locates the walking scene relative to the crate directory. To use it from another crate, pass your own scene path to `Scene::load`, as shown below.
 
 ```rust
 use std::path::Path;
@@ -222,6 +226,78 @@ With `--real-time` the eight frames appear half a second apart, and the elapsed 
 ### Recordings in the repository
 
 `crates/cc-sim/recordings/walk-2hz.ccrec.jsonl` is a synthetic sample of eight frames and a footer, made with the command above. Committed recordings must come from the simulator, contain no personal data and stay small. Real captures belong under the ignored `/data/` directory and must never be committed. A converted public dataset needs an entry in `docs/DATA_PROVENANCE.md` first.
+
+## Generated walking routes (v4)
+
+Instead of `keyframes`, an occupant can have a `route`: a random but believable walk generated from a seed when the scene loads. Each occupant has exactly one of the two. A scene with a route needs a `[room]` table, and existing keyframe scenes load exactly as before.
+
+```toml
+duration_ms = 60000
+
+[room]
+width_m = 5.0
+depth_m = 4.0
+
+[[occupants]]
+id = 1
+
+[occupants.route]
+seed = 2
+start = [1.0, 2.0]
+stops = [{ start_ms = 15000, duration_ms = 30000 }]
+```
+
+The room runs from the floor corner at (0, 0) to (`width_m`, `depth_m`), the same coordinates as the radio layout and `config/space.example.toml`. Only routes use it; keyframe occupants are not checked against it.
+
+| Route key | Meaning | Default |
+| --- | --- | --- |
+| `seed` | Unsigned integer seed for the route. | required |
+| `start` | Starting `[x, y]` in metres, at least `wall_margin_m` from each wall. | required |
+| `height_m` | Fixed body height in metres. | 1.75 |
+| `wall_margin_m` | Closest the occupant comes to a wall, in metres. | 0.3 |
+| `min_speed_m_s`, `max_speed_m_s` | Walking speed range in metres per second. | 0.5, 1.4 |
+| `max_accel_m_s2` | Fastest change of speed, including starting and stopping. | 1.0 |
+| `max_turn_rate_deg_s` | Fastest change of heading, in degrees per second. | 90 |
+| `stops` | Periods standing still, each `{ start_ms, duration_ms }`, in order and not overlapping. | none |
+
+Run it in code like any other scene:
+
+```rust
+use cc_sim::Scene;
+
+let scene = Scene::from_toml(
+    "duration_ms = 20000
+     [room]
+     width_m = 5.0
+     depth_m = 4.0
+     [[occupants]]
+     id = 1
+     [occupants.route]
+     seed = 7
+     start = [1.0, 1.0]
+     stops = [{ start_ms = 5000, duration_ms = 10000 }]",
+)?;
+let still = |time_ns| scene.sample_at_ns(time_ns).unwrap().next().unwrap();
+assert_eq!(still(6_000_000_000).x_m, still(14_000_000_000).x_m);
+# Ok::<(), cc_sim::SceneLoadError>(())
+```
+
+To see a route, pick **Random walk**, **Walk, stop, walk** or **One still, one walking** under **View → Scenario** in the viewer.
+
+### How a route is generated
+
+- The loader expands the route into a keyframe every 50 ms, so `Scene::sample_at_ns`, ground-truth occupancy and `SimulatedSource` treat it like any keyframe scene. Between keyframes the position is linearly interpolated, so speed is constant within each 50 ms step.
+- The occupant starts at rest facing roughly towards the middle of the room. Every 2 to 6 s it picks a new pace within the speed range and a gentle curve of up to 40% of the turn rate. Speed changes by at most `max_accel_m_s2` and heading by at most `max_turn_rate_deg_s`, so there are no jumps or instant turns.
+- Before each step it checks that a turn at the full rate, slowing to the minimum speed, could still follow inside the margin. When it could not, the occupant makes that turn until it faces open floor or has turned half a circle. If the generator ever fails to stay inside, loading fails with `RouteLeftRoom` instead of clamping the position.
+- For a stop, the occupant slows at `max_accel_m_s2` so that it halts exactly at `start_ms`, keeps its position, height and heading fixed until the stop ends, then speeds up at the same rate. Speed is only below `min_speed_m_s` while starting, stopping or stopped.
+- The loader rejects a route whose start is inside the margin, whose stops overlap or leave the scene, whose room is narrower (after the margins) than a U-turn at full speed (2 × `max_speed_m_s` / turn rate in radians per second, about 1.8 m for the defaults), or whose scene lasts more than an hour.
+- The seed is mixed with the occupant ID with SplitMix64, so two occupants with the same seed walk different routes. The same scene file gives the same route bit for bit within the same build, and so the same CSI stream for a given source seed.
+
+### Route limits
+
+- A still occupant only shows up in the signal through their static reflected path. Motion features and background removal in `cc-dsp` (#18) can make them fade out. In a headless run of `walk-stop-walk.toml` through the demo stages, there was a position estimate for 5,039 of 12,000 frames. The 30 s stop accounts for most of the missing frames. This is simulator-verified.
+- There is no breathing, sway or gait, and height stays fixed.
+- Occupants do not avoid furniture, doorways or each other, and can walk through one another.
 
 ## Model limits
 

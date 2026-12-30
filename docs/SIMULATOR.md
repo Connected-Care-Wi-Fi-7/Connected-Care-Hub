@@ -295,7 +295,7 @@ To see a route, pick **Random walk**, **Walk, stop, walk** or **One still, one w
 
 ### Route limits
 
-- A still occupant only shows up in the signal through their static reflected path. Motion features and background removal in `cc-dsp` (#18) can make them fade out. In a headless run of `walk-stop-walk.toml` through the demo stages, there was a position estimate for 5,039 of 12,000 frames. The 30 s stop accounts for most of the missing frames. This is simulator-verified.
+- A still occupant only shows up in the signal through their static reflected path. Motion features and background removal in `cc-dsp` (#18) can make them fade out. In a headless run of `walk-stop-walk.toml` through the demo stages, there was a position estimate for 5,039 of 12,000 frames. The 30 s stop accounts for most of the missing frames. This is simulator-verified. Keeping hold of a person after they stop is follow-up work in #118.
 - There is no breathing, sway or gait, and height stays fixed.
 - Occupants do not avoid furniture, doorways or each other, and can walk through one another.
 

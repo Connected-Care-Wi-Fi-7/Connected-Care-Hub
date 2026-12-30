@@ -256,7 +256,9 @@ The room runs from the floor corner at (0, 0) to (`width_m`, `depth_m`), the sam
 | `height_m` | Fixed body height in metres. | 1.75 |
 | `wall_margin_m` | Closest the occupant comes to a wall, in metres. | 0.3 |
 | `min_speed_m_s`, `max_speed_m_s` | Walking speed range in metres per second. | 0.5, 1.4 |
-| `max_accel_m_s2` | Fastest change of speed, including starting and stopping. | 1.0 |
+| `min_accel_m_s2` | Gentlest rate of speeding up or slowing down, in metres per second squared. | 0.3 |
+| `max_accel_m_s2` | Fastest rate of speeding up, including setting off. | 1.0 |
+| `max_decel_m_s2` | Fastest rate of slowing down, including stopping. At least `max_accel_m_s2`. | 2.0 |
 | `max_turn_rate_deg_s` | Fastest change of heading, in degrees per second. | 90 |
 | `stops` | Periods standing still, each `{ start_ms, duration_ms }`, in order and not overlapping. | none |
 
@@ -287,15 +289,16 @@ To see a route, pick **Random walk**, **Walk, stop, walk** or **One still, one w
 ### How a route is generated
 
 - The loader expands the route into a keyframe every 50 ms, so `Scene::sample_at_ns`, ground-truth occupancy and `SimulatedSource` treat it like any keyframe scene. Between keyframes the position is linearly interpolated, so speed is constant within each 50 ms step.
-- The occupant starts at rest facing roughly towards the middle of the room. Every 2 to 6 s it picks a new pace within the speed range and a gentle curve of up to 40% of the turn rate. Speed changes by at most `max_accel_m_s2` and heading by at most `max_turn_rate_deg_s`, so there are no jumps or instant turns.
+- The occupant starts at rest facing roughly towards the middle of the room. Every 2 to 6 s it picks a new pace within the speed range and a gentle curve of up to 40% of the turn rate. Heading changes by at most `max_turn_rate_deg_s`, so there are no jumps or instant turns.
+- Acceleration varies. Each time the occupant sets off or picks a new pace, it draws a speeding-up rate from `min_accel_m_s2` to `max_accel_m_s2`, then a slowing rate from that speeding-up rate to `max_decel_m_s2`. It uses whichever matches the change, so it never slows more gently than it sped up. Turning away from a wall slows at `max_decel_m_s2`.
 - Before each step it checks that a turn at the full rate, slowing to the minimum speed, could still follow inside the margin. When it could not, the occupant makes that turn until it faces open floor or has turned half a circle. If the generator ever fails to stay inside, loading fails with `RouteLeftRoom` instead of clamping the position.
-- For a stop, the occupant slows at `max_accel_m_s2` so that it halts exactly at `start_ms`, keeps its position, height and heading fixed until the stop ends, then speeds up at the same rate. Speed is only below `min_speed_m_s` while starting, stopping or stopped.
+- For a stop, the occupant slows at the slowing rate drawn when it last set off, so that it halts exactly at `start_ms`. It keeps its position, height and heading fixed until the stop ends, then sets off with newly drawn rates. Speed is only below `min_speed_m_s` while starting, stopping or stopped.
 - The loader rejects a route whose start is inside the margin, whose stops overlap or leave the scene, whose room is narrower (after the margins) than a U-turn at full speed (2 × `max_speed_m_s` / turn rate in radians per second, about 1.8 m for the defaults), or whose scene lasts more than an hour.
 - The seed is mixed with the occupant ID with SplitMix64, so two occupants with the same seed walk different routes. The same scene file gives the same route bit for bit within the same build, and so the same CSI stream for a given source seed.
 
 ### Route limits
 
-- A still occupant only shows up in the signal through their static reflected path. Motion features and background removal in `cc-dsp` (#18) can make them fade out. In a headless run of `walk-stop-walk.toml` through the demo stages, there was a position estimate for 5,039 of 12,000 frames. The 30 s stop accounts for most of the missing frames. This is simulator-verified. Keeping hold of a person after they stop is follow-up work in #118.
+- A still occupant only shows up in the signal through their static reflected path. Motion features and background removal in `cc-dsp` (#18) can make them fade out. In a headless run of `walk-stop-walk.toml` through the demo stages, there was a position estimate for 5,087 of 12,000 frames. The 30 s stop accounts for most of the missing frames. This is simulator-verified. Keeping hold of a person after they stop is follow-up work in #118.
 - There is no breathing, sway or gait, and height stays fixed.
 - Occupants do not avoid furniture, doorways or each other, and can walk through one another.
 

@@ -581,3 +581,71 @@ fn estimated_feeds_show_the_position_error_and_reflection() {
         );
     }
 }
+
+fn view_menu_labels(scenario: crate::scenario::Scenario) -> (Harness, Vec<String>) {
+    let mut h = Harness::new(1_400.0, 900.0);
+    let space = toml::from_str(include_str!("../../../../config/space.example.toml")).unwrap();
+    h.app
+        .insert_resource(crate::scenario::Scenarios::for_tests(space, scenario));
+    h.state = bevy::ecs::system::SystemState::new(h.app.world_mut());
+    h.click("View");
+    let labels = h.draw(vec![]).into_iter().map(|(text, _)| text).collect();
+    (h, labels)
+}
+
+#[test]
+fn the_view_menu_shows_the_running_route_seed_and_draws_a_new_one() {
+    use crate::scenario::{Scenario, Scenarios};
+    let random_walk = Scenario::Example(5);
+    let (mut h, labels) = view_menu_labels(random_walk);
+    for label in ["Seed", "1", "Apply", "New seed"] {
+        assert!(
+            labels.iter().any(|t| t == label),
+            "missing {label}: {labels:?}"
+        );
+    }
+    h.click("New seed");
+    let scenarios = h.app.world().resource::<Scenarios>();
+    let seed = scenarios.route_seed().unwrap();
+    assert_ne!(seed, 1);
+    assert_eq!(scenarios.seed_text, seed.to_string());
+    assert_eq!(
+        scenarios.requested(),
+        Some(random_walk),
+        "the walk restarts"
+    );
+    let labels = h.draw(vec![]);
+    assert!(
+        labels.iter().any(|(t, _)| *t == seed.to_string()),
+        "box refilled"
+    );
+}
+
+#[test]
+fn the_view_menu_has_no_seed_for_a_keyframe_scene() {
+    let (_, labels) = view_menu_labels(crate::scenario::Scenario::Example(0));
+    assert!(labels.iter().any(|t| t == "Restart scenario"), "{labels:?}");
+    assert!(!labels.iter().any(|t| t == "Seed" || t == "New seed"));
+}
+
+#[test]
+fn a_seed_typed_into_the_view_menu_restarts_the_walk_with_it() {
+    use crate::scenario::{Scenario, Scenarios};
+    let random_walk = Scenario::Example(5);
+    let (mut h, _) = view_menu_labels(random_walk);
+    h.click("1");
+    let key = |key, modifiers| egui::Event::Key {
+        key,
+        physical_key: None,
+        pressed: true,
+        repeat: false,
+        modifiers,
+    };
+    h.draw(vec![key(egui::Key::A, egui::Modifiers::COMMAND)]);
+    h.draw(vec![egui::Event::Text("4242".into())]);
+    h.draw(vec![key(egui::Key::Enter, egui::Modifiers::NONE)]);
+    let scenarios = h.app.world().resource::<Scenarios>();
+    assert_eq!(scenarios.route_seed(), Some(4242));
+    assert_eq!(scenarios.seed_text, "4242");
+    assert_eq!(scenarios.requested(), Some(random_walk));
+}

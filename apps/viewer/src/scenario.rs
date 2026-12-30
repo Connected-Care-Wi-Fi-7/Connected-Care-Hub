@@ -234,6 +234,23 @@ impl Scenarios {
     }
 }
 
+#[cfg(test)]
+impl Scenarios {
+    /// Scenarios for interface tests, showing `current` as running without
+    /// starting a feed.
+    pub(crate) fn for_tests(space: SpaceConfig, current: Scenario) -> Self {
+        let mut scenarios = ScenarioPlugin::new(space, None).0;
+        scenarios.current = current;
+        scenarios.refill_seed_text();
+        scenarios
+    }
+
+    /// The switch the interface has asked for, if any.
+    pub(crate) fn requested(&self) -> Option<Scenario> {
+        self.requested
+    }
+}
+
 /// Lets the interface restart or replace the feed while the app runs.
 pub(crate) struct ScenarioPlugin(Scenarios);
 

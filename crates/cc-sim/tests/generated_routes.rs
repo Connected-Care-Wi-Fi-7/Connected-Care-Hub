@@ -1,6 +1,7 @@
 use std::f64::consts::{PI, TAU};
 
-use cc_sim::{Keyframe, Scene};
+use cc_core::{CsiPoll, CsiSource};
+use cc_sim::{Keyframe, Scene, SceneLoadError as Error, SimulatedSource};
 
 const STEP_S: f64 = 0.05;
 const EPSILON: f64 = 1e-9;
@@ -178,4 +179,115 @@ fn routes_fit_the_smallest_room_the_loader_accepts() {
             &format!("small room, seed {seed}"),
         );
     }
+}
+
+fn positions(scene: &Scene) -> Vec<(u64, u64, u64)> {
+    scene.occupants()[0]
+        .keyframes
+        .iter()
+        .map(|frame| (frame.time_ms, frame.x_m.to_bits(), frame.y_m.to_bits()))
+        .collect()
+}
+
+fn stream_bits(scene: Scene) -> Vec<(u64, Vec<u64>)> {
+    let mut source = SimulatedSource::new(scene, 30, 42).unwrap();
+    let layout = source.session().layout.clone();
+    let mut frames = Vec::new();
+    while let CsiPoll::Frame(frame) = source.poll_frame().unwrap() {
+        let bits = (0..layout.subcarrier_indices.len())
+            .filter_map(|tone| frame.csi.get(&layout, 0, 0, tone).unwrap().as_ref())
+            .flat_map(|value| [value.real.to_bits(), value.imaginary.to_bits()])
+            .collect();
+        frames.push((frame.captured_at_ns, bits));
+    }
+    frames
+}
+
+#[test]
+fn same_seed_repeats_the_route_and_stream_bit_for_bit() {
+    let limits = defaults();
+    let toml = limits.scene(7, [1.0, 1.0], 40_000);
+    assert_eq!(
+        positions(&route_scene(&toml)),
+        positions(&route_scene(&toml))
+    );
+    assert_eq!(
+        stream_bits(route_scene(&toml)),
+        stream_bits(route_scene(&toml))
+    );
+
+    let other = route_scene(&limits.scene(8, [1.0, 1.0], 40_000));
+    assert_ne!(positions(&route_scene(&toml)), positions(&other));
+    assert_ne!(stream_bits(route_scene(&toml)), stream_bits(other));
+}
+
+#[test]
+fn occupant_holds_position_exactly_during_a_stop() {
+    let limits = defaults();
+    let scene = route_scene(&limits.scene(3, [2.5, 2.0], 60_000));
+    let at = |time_ns| {
+        let pose = scene.sample_at_ns(time_ns).unwrap().next().unwrap();
+        (pose.x_m.to_bits(), pose.y_m.to_bits(), pose.height_m)
+    };
+    let held = at(20_000_000_000);
+    for time_ns in (20_000_000_000..=35_000_000_000).step_by(33_333_333) {
+        assert_eq!(at(time_ns), held, "moved at {time_ns} ns");
+    }
+    assert_ne!(at(37_000_000_000), held, "did not walk on after the stop");
+}
+
+#[test]
+fn rejects_invalid_routes() {
+    let valid = defaults().scene(1, [1.0, 1.0], 60_000);
+    assert!(Scene::from_toml(&valid).is_ok());
+    let error = |toml: &str| Scene::from_toml(toml).unwrap_err();
+
+    let both = valid.replace("id = 1", "id = 1\nkeyframes = []");
+    assert!(matches!(error(&both), Error::InvalidMovement(1)));
+    let neither = "duration_ms = 1\n[[occupants]]\nid = 4";
+    assert!(matches!(error(neither), Error::InvalidMovement(4)));
+    let no_room = valid
+        .replace("[room]", "")
+        .replace("width_m = 5", "")
+        .replace("depth_m = 4", "");
+    assert!(matches!(error(&no_room), Error::MissingRoom(1)));
+    assert!(matches!(
+        error(&valid.replace("seed = 1", "seed = 1\ntypo = 2")),
+        Error::Parse(_)
+    ));
+    let too_long = valid.replace("duration_ms = 60000", "duration_ms = 3600001");
+    assert!(matches!(
+        error(&too_long),
+        Error::InvalidRoute { id: 1, .. }
+    ));
+
+    for (from, to) in [
+        ("width_m = 5", "width_m = 0"),
+        ("start = [1, 1]", "start = [0.1, 1]"),
+        ("start = [1, 1]", "start = [4.9, 1]"),
+        ("wall_margin_m = 0.3", "wall_margin_m = -0.1"),
+        ("min_speed_m_s = 0.5", "min_speed_m_s = 0"),
+        ("min_speed_m_s = 0.5", "min_speed_m_s = 2"),
+        ("max_accel_m_s2 = 1", "max_accel_m_s2 = 0"),
+        ("max_turn_rate_deg_s = 90", "max_turn_rate_deg_s = nan"),
+        // A U-turn at 1.4 m/s and 30°/s needs 5.3 m.
+        ("max_turn_rate_deg_s = 90", "max_turn_rate_deg_s = 30"),
+        ("duration_ms = 15000 }", "duration_ms = 0 }"),
+        ("duration_ms = 15000 }", "duration_ms = 50000 }"),
+    ] {
+        let toml = valid.replace(from, to);
+        assert_ne!(toml, valid, "{from} not found");
+        assert!(
+            matches!(error(&toml), Error::InvalidRoute { id: 1, .. }),
+            "{to} was accepted"
+        );
+    }
+    let overlapping = valid.replace(
+        "stops = [",
+        "stops = [{ start_ms = 1000, duration_ms = 30000 }, ",
+    );
+    assert!(matches!(
+        error(&overlapping),
+        Error::InvalidRoute { id: 1, .. }
+    ));
 }

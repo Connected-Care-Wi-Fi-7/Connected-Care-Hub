@@ -5,18 +5,53 @@ use std::path::Path;
 
 mod csv;
 mod output;
-pub(super) use csv::Export;
 mod terminal;
+pub(super) use csv::Export;
 pub(super) use output::validate as validate_outputs;
 
 pub(super) struct Run {
     scene: String,
+    trajectory_id: u64,
+    config: String,
+    mode: &'static str,
+    occupants: usize,
     seed: u64,
     route_seeds: Vec<(u64, u64)>,
+    origin: [f64; 3],
+    dimensions: [f64; 3],
+    voxel: f64,
+    channel: cc_sim::Channel,
     sources: [bool; 2],
     hz: u64,
     receiver: String,
+    router: [f64; 3],
+    antennas: Vec<[f64; 3]>,
     reflector: f64,
+    noise: bool,
+    attenuation: bool,
+}
+
+// Stable FNV-1a label for the resolved motion paths, independent of TOML formatting.
+// This distinguishes same-named scenes, including generated paths.
+fn trajectory_id(scene: &cc_sim::Scene) -> u64 {
+    let mut id = 0xcbf2_9ce4_8422_2325_u64;
+    let mut add = |word: u64| {
+        for byte in word.to_le_bytes() {
+            id = (id ^ u64::from(byte)).wrapping_mul(0x0000_0100_0000_01b3);
+        }
+    };
+    add(scene.duration_ms());
+    for occupant in scene.occupants() {
+        add(occupant.id);
+        add(occupant.keyframes.len() as u64);
+        for pose in &occupant.keyframes {
+            add(pose.time_ms);
+            add(pose.x_m.to_bits());
+            add(pose.y_m.to_bits());
+            add(pose.height_m.to_bits());
+        }
+    }
+    id
 }
 
 fn filename(path: &Path) -> String {
@@ -27,20 +62,38 @@ fn filename(path: &Path) -> String {
 }
 
 impl Run {
-    pub(super) fn new(_config: &Path, inputs: &GroundTruthInputs) -> Result<Self> {
+    pub(super) fn new(config: &Path, inputs: &GroundTruthInputs) -> Result<Self> {
         let real = inputs
             .real_stages
             .as_ref()
             .context("evaluation requires real stages")?;
         let geometry = cc_pipeline::Geometry::from_layout(&real.layout, &inputs.space)?;
+        let occupants = inputs.scene.occupants().len();
+        let mode = match occupants {
+            0 => "empty",
+            1 => "single-baseline",
+            _ => "multi-diagnostic",
+        };
         Ok(Self {
             scene: filename(&inputs.scene_path),
+            trajectory_id: trajectory_id(&inputs.scene),
+            config: filename(config),
+            mode,
+            occupants,
             seed: inputs.seed,
             route_seeds: inputs.scene.route_seeds().to_vec(),
+            origin: inputs.space.origin,
+            dimensions: [inputs.space.width, inputs.space.depth, inputs.space.height],
+            voxel: inputs.space.voxel_size,
+            channel: real.layout.channel(),
             sources: [false; 2],
             hz: inputs.frame_rate_hz,
             receiver: geometry.receiver,
+            router: geometry.router,
             reflector: real.reflector_height_m.unwrap_or(geometry.antennas[0][2]),
+            antennas: geometry.antennas,
+            noise: real.layout.noise_enabled(),
+            attenuation: real.layout.distance_attenuation_enabled(),
         })
     }
 

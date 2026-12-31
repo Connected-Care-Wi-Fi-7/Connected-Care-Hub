@@ -85,18 +85,82 @@ impl Export {
         report: &EvaluationReport,
     ) -> Result<()> {
         self.samples.flush()?;
+        let c = report.coverage.as_ref();
+        let s = report.horizontal.as_ref();
         let mut fields = vec![
             ("verification".to_owned(), "simulator-verified".to_owned()),
+            ("mode".into(), run.mode.into()),
             ("scene".into(), run.scene.clone()),
+            (
+                "trajectory_id".into(),
+                format!("{:016x}", run.trajectory_id),
+            ),
+            ("config".into(), run.config.clone()),
+            ("occupants".into(), run.occupants.to_string()),
             ("frames".into(), frames.to_string()),
             ("seed".into(), run.seed.to_string()),
+            (
+                "route_seed".into(),
+                optional(run.route_seeds.first().map(|v| v.1)),
+            ),
             ("frame_rate_hz".into(), run.hz.to_string()),
             ("route_seeds".into(), run.route_seeds()),
+            ("mapper".into(), "PlanarMapper".into()),
+            ("voxel_size_m".into(), run.voxel.to_string()),
+            (
+                "center_frequency_hz".into(),
+                run.channel.center_frequency_hz().to_string(),
+            ),
+            (
+                "bandwidth_mhz".into(),
+                run.channel.bandwidth_mhz().to_string(),
+            ),
+            (
+                "tone_sampling".into(),
+                match run.channel.sampling() {
+                    cc_sim::Sampling::Legacy => "legacy".into(),
+                    cc_sim::Sampling::Uniform { step } => format!("uniform:{step}"),
+                },
+            ),
             ("receiver".into(), run.receiver.clone()),
+            ("noise".into(), run.noise.to_string()),
+            ("attenuation".into(), run.attenuation.to_string()),
             ("reflector_height_m".into(), run.reflector.to_string()),
             ("height_source".into(), run.height_source().into()),
             ("dimensions".into(), "XY".into()),
+            ("expected".into(), c.map_or(0, |v| v.expected).to_string()),
+            ("matched".into(), c.map_or(0, |v| v.matched).to_string()),
+            ("missing".into(), c.map_or(0, |v| v.missing).to_string()),
+            ("coverage_pct".into(), optional(c.map(|v| v.coverage_pct))),
+            ("loss_pct".into(), optional(c.map(|v| v.loss_pct))),
+            (
+                "warmup_missing".into(),
+                c.map_or(0, |v| v.warmup_missing).to_string(),
+            ),
+            (
+                "longest_dropout_s".into(),
+                optional(c.map(|v| v.longest_dropout_frames as f64 / run.hz as f64)),
+            ),
+            ("mean_m".into(), optional(s.map(|v| v.mean_m))),
+            ("median_m".into(), optional(s.map(|v| v.median_m))),
+            ("sd_m".into(), optional(s.map(|v| v.sd_m))),
+            ("rmse_m".into(), optional(s.map(|v| v.rmse_m))),
+            ("p95_m".into(), optional(s.map(|v| v.p95_m))),
+            ("max_m".into(), optional(s.map(|v| v.max_m))),
+            ("bias_x_m".into(), optional(report.bias_m.map(|v| v.0))),
+            ("bias_y_m".into(), optional(report.bias_m.map(|v| v.1))),
         ];
+        for (name, position) in [
+            ("origin", run.origin),
+            ("room", run.dimensions),
+            ("router", run.router),
+            ("rx0", run.antennas[0]),
+            ("rx1", run.antennas[1]),
+        ] {
+            for (axis, value) in ["x", "y", "z"].into_iter().zip(position) {
+                fields.push((format!("{name}_{axis}_m"), value.to_string()));
+            }
+        }
         for t in &report.thresholds {
             fields.push((
                 format!("within_{}m_matched_pct", t.limit_m),

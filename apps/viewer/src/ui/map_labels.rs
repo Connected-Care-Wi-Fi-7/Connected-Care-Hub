@@ -12,7 +12,7 @@ use super::{
 };
 use crate::{
     alert_log::AlertLog,
-    room_view::{PERSON_HEIGHT, track_position},
+    room_view::{PERSON_HEIGHT, head_height, track_position},
     scene::Trail,
     theme::{Theme, TypeStep, track_colour},
 };
@@ -74,7 +74,7 @@ pub(super) fn show(
             "No reflection"
         };
         add(
-            point.with_y(PERSON_HEIGHT),
+            point.with_y(head_height(PERSON_HEIGHT)),
             selection,
             label.into(),
             false,
@@ -113,7 +113,7 @@ pub(super) fn show(
         // track on each tick. Do not draw a second person at that reading.
         if !trails.values().any(|t| t.latest == centre) {
             add(
-                centre.with_y(PERSON_HEIGHT),
+                centre.with_y(head_height(PERSON_HEIGHT)),
                 None,
                 "Person".into(),
                 false,

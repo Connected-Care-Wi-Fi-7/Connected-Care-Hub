@@ -27,14 +27,16 @@ const LAYER: usize = 1;
 const AP_RADIUS: f32 = 0.12;
 /// Receiver marker edge length, in metres.
 const RECEIVER_SIZE: f32 = 0.16;
-/// Person marker radius, in metres.
-const PERSON_RADIUS: f32 = 0.18;
+/// Radius of a person's head, in metres.
+const HEAD_RADIUS: f32 = 0.15;
+/// Radius of a person's body, in metres.
+const BODY_RADIUS: f32 = 0.23;
+/// Gap between the head and the body, in metres.
+const NECK: f32 = 0.02;
+/// Centroid height of a person when the source gives none, in metres.
+pub(crate) const PERSON_HEIGHT: f32 = 0.85;
 /// Outer radius of the floor ring at a scripted position, in metres.
 const SCRIPTED_RADIUS: f32 = 0.27;
-/// Radius of the stick from the floor up to a person's ball, in metres.
-const STICK_RADIUS: f32 = 0.035;
-/// Marker height for a person whose centroid height is unknown, in metres.
-pub(crate) const PERSON_HEIGHT: f32 = 1.0;
 /// Opacity of occupied voxels, out of 255, so people inside stay visible.
 const VOXEL_ALPHA: u8 = 90;
 /// How often the last measured position pulses, in pulses per second.
@@ -89,7 +91,7 @@ pub(crate) struct RoomView {
     held: Handle<StandardMaterial>,
     cube: Handle<Mesh>,
     person: Handle<Mesh>,
-    stick: Handle<Mesh>,
+    body: Handle<Mesh>,
     ap_mesh: Handle<Mesh>,
     receiver_mesh: Handle<Mesh>,
 }
@@ -101,17 +103,26 @@ struct Voxel;
 #[derive(Component)]
 struct Radio;
 
-/// The ball or the stick of the last measured position's marker.
+/// One part of the last measured position's marker.
 #[derive(Component)]
 struct HeldPart {
-    head: bool,
+    shape: PartShape,
 }
 
-/// The ball or the stick of one track's marker.
+/// One part of a track's marker: a ball on a half pill.
 #[derive(Component)]
 struct PersonPart {
     id: u64,
-    head: bool,
+    shape: PartShape,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum PartShape {
+    Head,
+    /// The round top of the half pill.
+    Shoulders,
+    /// The straight part of the half pill, down to the floor.
+    Body,
 }
 
 #[derive(Default, Reflect, GizmoConfigGroup)]
@@ -176,8 +187,8 @@ fn setup(
             ..matte(track_colour(ESTIMATED_TRACK_ID).bevy())
         }),
         cube: meshes.add(Cuboid::from_length(1.0)),
-        person: meshes.add(Sphere::new(PERSON_RADIUS)),
-        stick: meshes.add(Cylinder::new(STICK_RADIUS, 1.0)),
+        person: meshes.add(Sphere::new(1.0)),
+        body: meshes.add(Cylinder::new(1.0, 1.0)),
         ap_mesh: meshes.add(Sphere::new(AP_RADIUS)),
         receiver_mesh: meshes.add(Cuboid::from_length(RECEIVER_SIZE)),
         image: image.clone(),
@@ -212,11 +223,15 @@ fn setup(
         Transform::from_translation(room.centre()),
         layer.clone(),
     ));
-    for (head, mesh) in [(true, &view.person), (false, &view.stick)] {
+    for (shape, mesh) in [
+        (PartShape::Head, &view.person),
+        (PartShape::Shoulders, &view.person),
+        (PartShape::Body, &view.body),
+    ] {
         commands.spawn((
             Mesh3d(mesh.clone()),
             MeshMaterial3d(view.held.clone()),
-            HeldPart { head },
+            HeldPart { shape },
             Visibility::Hidden,
             layer.clone(),
         ));
@@ -375,33 +390,51 @@ fn voxels(
     }
 }
 
-/// Where a track's marker is drawn: the same smoothed floor position as the
-/// 2D plan, raised to the centroid height when the source gives one.
+/// How tall a person's marker is, and how much its width shrinks when it is
+/// low, as after a fall. The centroid is halfway up the body.
+fn stature(centroid: f32) -> (f32, f32) {
+    let height = (centroid * 2.0).clamp(0.4, 1.8);
+    (height, (height / 1.2).min(1.0))
+}
+
+/// Height of the middle of a person's head above the floor.
+pub(crate) fn head_height(centroid: f32) -> f32 {
+    let (height, width) = stature(centroid);
+    height - HEAD_RADIUS * width
+}
+
+/// Where a track's label and click target go: its head, at the same smoothed
+/// floor position as the 2D plan.
 pub(crate) fn track_position(id: u64, floor: Vec3, room: &Room, tracks: &LatestTracks) -> Vec3 {
-    let height = tracks
+    floor.with_y(head_height(centroid_height(id, room, tracks)))
+}
+
+/// The centroid height the source reports for a track, above the floor.
+fn centroid_height(id: u64, room: &Room, tracks: &LatestTracks) -> f32 {
+    tracks
         .0
         .iter()
         .find(|track| track.id == id)
         .and_then(|track| track.position.z)
         .map(|z| room.elevation(z))
         .filter(|height| height.is_finite())
-        .unwrap_or(PERSON_HEIGHT);
-    floor.with_y(height)
+        .unwrap_or(PERSON_HEIGHT)
 }
 
-/// Where a part of a person's marker goes: the ball at the centroid, or the
-/// stick from the floor up to it (the stick mesh is 1 m tall, centred).
-fn part_transform(part: &PersonPart, top: Vec3) -> Transform {
-    if part.head {
-        Transform::from_translation(top)
-    } else {
-        let height = top.y.max(0.01);
-        Transform::from_translation(top.with_y(height * 0.5))
-            .with_scale(Vec3::new(1.0, height, 1.0))
-    }
+/// Where a part of a person's marker goes, from the unit meshes.
+fn part_transform(shape: PartShape, floor: Vec3, centroid: f32) -> Transform {
+    let (height, width) = stature(centroid);
+    let shoulders = height - (HEAD_RADIUS * 2.0 + NECK + BODY_RADIUS) * width;
+    let radius = BODY_RADIUS * width;
+    let (y, scale) = match shape {
+        PartShape::Head => (head_height(centroid), Vec3::splat(HEAD_RADIUS * width)),
+        PartShape::Shoulders => (shoulders, Vec3::splat(radius)),
+        PartShape::Body => (shoulders * 0.5, Vec3::new(radius, shoulders, radius)),
+    };
+    Transform::from_translation(floor.with_y(y)).with_scale(scale)
 }
 
-/// One ball on a stick per current track, in the track's colour.
+/// One ball on a half pill per current track, in the track's colour.
 fn people(
     mut commands: Commands,
     view: Res<RoomView>,
@@ -416,27 +449,31 @@ fn people(
         match trails.active.get(&part.id) {
             Some(trail) => {
                 let floor = trail.position(now, &theme);
-                let top = track_position(part.id, floor, &room, &tracks);
-                *transform = part_transform(part, top);
+                let centroid = centroid_height(part.id, &room, &tracks);
+                *transform = part_transform(part.shape, floor, centroid);
                 placed.push(part.id);
             }
             None => commands.entity(entity).despawn(),
         }
     }
     for (&id, trail) in trails.active.iter().filter(|(id, _)| !placed.contains(id)) {
-        let top = track_position(id, trail.position(now, &theme), &room, &tracks);
+        let floor = trail.position(now, &theme);
+        let centroid = centroid_height(id, &room, &tracks);
         let material = materials.add(StandardMaterial {
             base_color: track_colour(id).bevy(),
             perceptual_roughness: 1.0,
             ..default()
         });
-        for (head, mesh) in [(true, &view.person), (false, &view.stick)] {
-            let part = PersonPart { id, head };
+        for (shape, mesh) in [
+            (PartShape::Head, &view.person),
+            (PartShape::Shoulders, &view.person),
+            (PartShape::Body, &view.body),
+        ] {
             commands.spawn((
                 Mesh3d(mesh.clone()),
                 MeshMaterial3d(material.clone()),
-                part_transform(&part, top),
-                part,
+                part_transform(shape, floor, centroid),
+                PersonPart { id, shape },
                 RenderLayers::layer(LAYER),
             ));
         }
@@ -460,11 +497,7 @@ fn held(
             Visibility::Hidden
         };
         if let Some(point) = point {
-            let part = PersonPart {
-                id: ESTIMATED_TRACK_ID,
-                head: part.head,
-            };
-            *transform = part_transform(&part, point.with_y(PERSON_HEIGHT));
+            *transform = part_transform(part.shape, point, PERSON_HEIGHT);
         }
     }
     if point.is_some()
@@ -523,9 +556,16 @@ fn markings(
     for centre in room.centroids(&occupancy, stats.positions_available()) {
         // As in the 2D plan, skip a centroid that is also a track's reading.
         if !trails.active.values().any(|trail| trail.latest == centre) {
-            let top = centre.with_y(PERSON_HEIGHT);
-            gizmos.sphere(Isometry3d::from_translation(top), PERSON_RADIUS, person);
-            gizmos.line(centre + lift, top, person);
+            let head = part_transform(PartShape::Head, centre, PERSON_HEIGHT);
+            gizmos.sphere(head.translation, head.scale.x, person);
+            let shoulders = part_transform(PartShape::Shoulders, centre, PERSON_HEIGHT);
+            let length = shoulders.translation.y - BODY_RADIUS;
+            let body = Capsule3d::new(BODY_RADIUS, length);
+            gizmos.primitive_3d(
+                &body,
+                centre.with_y(shoulders.translation.y * 0.5 + BODY_RADIUS * 0.5),
+                person,
+            );
         }
     }
 }
@@ -565,5 +605,26 @@ mod tests {
         assert!(low >= 0.25 && high <= 0.85, "{low}..{high}");
         assert!(high - low > 0.5, "one second covers a whole pulse");
         assert_eq!(held_alpha(0.3, true), held_alpha(0.8, true));
+    }
+
+    #[test]
+    fn a_person_is_a_ball_on_a_half_pill_from_the_floor_up() {
+        let floor = Vec3::new(2.0, 0.0, -1.0);
+        // Standing, sitting, and lying after a fall.
+        for centroid in [0.9, 0.5, 0.12] {
+            let [head, shoulders, body] = [PartShape::Head, PartShape::Shoulders, PartShape::Body]
+                .map(|shape| part_transform(shape, floor, centroid));
+            let base = body.translation.y - body.scale.y * 0.5;
+            assert!(base.abs() < 1e-5, "the body stands on the floor");
+            let top = body.translation.y + body.scale.y * 0.5;
+            assert!((top - shoulders.translation.y).abs() < 1e-5);
+            assert!(body.scale.y > 0.0 && shoulders.scale.x == body.scale.x);
+            // The head sits just above the shoulders.
+            let gap = (head.translation.y - head.scale.y) - (top + shoulders.scale.y);
+            assert!(gap > 0.0 && gap < 0.05, "{gap}");
+            assert_eq!(head.translation.with_y(0.0), floor);
+        }
+        let height = |centroid| head_height(centroid);
+        assert!(height(0.9) > height(0.5) && height(0.5) > height(0.12));
     }
 }

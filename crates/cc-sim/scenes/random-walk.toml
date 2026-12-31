@@ -1,0 +1,13 @@
+# One occupant walks a seeded random route around a 5 m by 4 m room for a minute.
+duration_ms = 60000
+
+[room]
+width_m = 5.0
+depth_m = 4.0
+
+[[occupants]]
+id = 1
+
+[occupants.route]
+seed = 1
+start = [1.0, 1.0]

@@ -1,7 +1,10 @@
 //! Switch the feed between the walking demo, the configured pipeline and the
 //! simulator's example scenes without restarting the viewer.
 
-use std::path::PathBuf;
+use std::{
+    hash::{BuildHasher as _, RandomState},
+    path::PathBuf,
+};
 
 use anyhow::{Context as _, Result, ensure};
 use bevy::prelude::{App, IntoScheduleConfigs, Plugin, PreUpdate, Resource, World, error};
@@ -23,7 +26,7 @@ use crate::{
 
 /// The `cc-sim` example scenes, built into the viewer so the menu works from
 /// any directory.
-const EXAMPLES: [(&str, &str); 5] = [
+const EXAMPLES: [(&str, &str); 8] = [
     (
         "Walk",
         include_str!("../../../crates/cc-sim/scenes/walk.toml"),
@@ -43,6 +46,18 @@ const EXAMPLES: [(&str, &str); 5] = [
     (
         "Two occupants",
         include_str!("../../../crates/cc-sim/scenes/two-occupants.toml"),
+    ),
+    (
+        "Random walk",
+        include_str!("../../../crates/cc-sim/scenes/random-walk.toml"),
+    ),
+    (
+        "Walk, stop, walk",
+        include_str!("../../../crates/cc-sim/scenes/walk-stop-walk.toml"),
+    ),
+    (
+        "One still, one walking",
+        include_str!("../../../crates/cc-sim/scenes/one-still-one-walking.toml"),
     ),
 ];
 
@@ -76,25 +91,36 @@ pub(crate) const DOES_NOT_FIT: &str =
 /// from the floor to the top of their body. Poses between keyframes are
 /// linear blends, so checking the keyframes covers the whole box.
 fn examples_fitting(space: &SpaceConfig) -> Vec<bool> {
-    let Ok(grid) = VoxelGrid::new(space) else {
-        return vec![false; EXAMPLES.len()];
-    };
-    let inside = |x, y, z| grid.world_to_voxel([x, y, z]).is_ok();
     EXAMPLES
         .iter()
-        .map(|(_, scene)| {
-            Scene::from_toml(scene).is_ok_and(|scene| {
-                scene
-                    .occupants()
-                    .iter()
-                    .flat_map(|o| &o.keyframes)
-                    .all(|k| {
-                        inside(k.x_m, k.y_m, 0.0) && inside(k.x_m, k.y_m, k.height_m.next_down())
-                    })
-            })
-        })
+        .map(|(_, scene)| Scene::from_toml(scene).is_ok_and(|scene| fits_space(&scene, space)))
         .collect()
 }
+
+/// Whether every occupant in `scene` stays inside the grid for `space`.
+fn fits_space(scene: &Scene, space: &SpaceConfig) -> bool {
+    let Ok(grid) = VoxelGrid::new(space) else {
+        return false;
+    };
+    let inside = |x, y, z| grid.world_to_voxel([x, y, z]).is_ok();
+    scene
+        .occupants()
+        .iter()
+        .flat_map(|o| &o.keyframes)
+        .all(|k| inside(k.x_m, k.y_m, 0.0) && inside(k.x_m, k.y_m, k.height_m.next_down()))
+}
+
+/// The route seed written in each example scene, by index, or `None` for a
+/// scene whose occupants all follow keyframes.
+fn file_seeds() -> Vec<Option<u64>> {
+    EXAMPLES
+        .iter()
+        .map(|(_, scene)| Scene::from_toml(scene).ok().and_then(|s| s.route_seed()))
+        .collect()
+}
+
+/// Seeds drawn by **New seed** stay below this, so they are easy to note down.
+const NEW_SEED_LIMIT: u64 = 1_000_000;
 
 /// The running scenario and a switch requested by the interface.
 #[derive(Resource, Clone)]
@@ -112,6 +138,11 @@ pub(crate) struct Scenarios {
     pub(crate) estimated: bool,
     /// Where example scenes run through the real stages log their alerts.
     logs: PathBuf,
+    /// The route seed each example scene runs with, by index, or `None` for
+    /// a scene without a generated route.
+    seeds: Vec<Option<u64>>,
+    /// The text in the menu's seed box, filled in with the running seed.
+    pub(crate) seed_text: String,
 }
 
 impl Scenarios {
@@ -148,6 +179,76 @@ impl Scenarios {
     pub(crate) fn request(&mut self, scenario: Scenario) {
         self.requested = Some(scenario);
     }
+
+    /// The route seed of the running scenario, if it is an example scene with
+    /// a generated route.
+    pub(crate) fn route_seed(&self) -> Option<u64> {
+        self.seed_of(self.current)
+    }
+
+    fn seed_of(&self, scenario: Scenario) -> Option<u64> {
+        match scenario {
+            Scenario::Example(i) => self.seeds.get(i).copied().flatten(),
+            Scenario::Demo | Scenario::Configured => None,
+        }
+    }
+
+    /// Restart the running example with its routes generated from `seed`.
+    /// Does nothing for a scenario without a generated route.
+    pub(crate) fn set_seed(&mut self, seed: u64) {
+        if let Scenario::Example(i) = self.current
+            && let Some(Some(current)) = self.seeds.get_mut(i)
+        {
+            *current = seed;
+            self.seed_text = seed.to_string();
+            self.requested = Some(self.current);
+        }
+    }
+
+    /// Restart the running example with a freshly drawn route seed.
+    pub(crate) fn new_seed(&mut self) {
+        let previous = self.route_seed();
+        let hasher = RandomState::new();
+        // Draw again in the rare case the new seed matches the running one.
+        let seed = (0_u64..)
+            .map(|n| hasher.hash_one(n) % NEW_SEED_LIMIT)
+            .find(|&seed| Some(seed) != previous)
+            .unwrap_or_default();
+        self.set_seed(seed);
+    }
+
+    /// Apply the seed typed in the seed box. Returns `false`, changing
+    /// nothing, if the text is not a whole number from 0 to 2^64 - 1.
+    pub(crate) fn apply_seed_text(&mut self) -> bool {
+        match self.seed_text.trim().parse() {
+            Ok(seed) => {
+                self.set_seed(seed);
+                true
+            }
+            Err(_) => false,
+        }
+    }
+
+    fn refill_seed_text(&mut self) {
+        self.seed_text = self.route_seed().map(|s| s.to_string()).unwrap_or_default();
+    }
+}
+
+#[cfg(test)]
+impl Scenarios {
+    /// Scenarios for interface tests, showing `current` as running without
+    /// starting a feed.
+    pub(crate) fn for_tests(space: SpaceConfig, current: Scenario) -> Self {
+        let mut scenarios = ScenarioPlugin::new(space, None).0;
+        scenarios.current = current;
+        scenarios.refill_seed_text();
+        scenarios
+    }
+
+    /// The switch the interface has asked for, if any.
+    pub(crate) fn requested(&self) -> Option<Scenario> {
+        self.requested
+    }
 }
 
 /// Lets the interface restart or replace the feed while the app runs.
@@ -164,6 +265,8 @@ impl ScenarioPlugin {
             estimated: true,
             logs: pipeline_source::default_log_dir(),
             fits: examples_fitting(&space),
+            seeds: file_seeds(),
+            seed_text: String::new(),
             space,
             configured,
         })
@@ -188,6 +291,7 @@ fn switch(world: &mut World) {
         return;
     };
     scenarios.current = choice;
+    scenarios.refill_seed_text();
     let scenarios = scenarios.clone();
     // Without confirmations or a receiver, the old producer stops waiting.
     world.remove_resource::<AlertConfirmations>();
@@ -222,7 +326,14 @@ fn launch(world: &mut World, choice: Scenario, scenarios: &Scenarios) -> Result<
         }
         Scenario::Example(i) => {
             let (name, scene) = EXAMPLES.get(i).context("unknown example scene")?;
-            ensure!(scenarios.fits(choice), "{name}: {DOES_NOT_FIT}");
+            let scene = match scenarios.seed_of(choice) {
+                Some(seed) => Scene::from_toml_with_route_seed(scene, seed),
+                None => Scene::from_toml(scene),
+            }?;
+            ensure!(
+                scenarios.fits(choice) && fits_space(&scene, &scenarios.space),
+                "{name}: {DOES_NOT_FIT}"
+            );
             let launch = pipeline_source::example(
                 scene,
                 scenarios.space.clone(),
@@ -373,5 +484,97 @@ mod tests {
         assert_eq!(stats.replay, ReplayStatus::Inactive);
         assert_eq!(app.world().resource::<FeedName>().0, "Simulated feed");
         wait_for_frame(&mut app);
+    }
+
+    fn seed_app() -> App {
+        let space = example_space();
+        let mut app = App::new();
+        app.add_plugins((BridgePlugin, ScenarioPlugin::new(space, None)));
+        let mut scenarios = app.world_mut().resource_mut::<Scenarios>();
+        scenarios.logs = test_logs();
+        scenarios.estimated = false;
+        app
+    }
+
+    #[test]
+    fn the_seed_box_is_filled_in_and_a_typed_seed_restarts_the_walk() {
+        let mut app = seed_app();
+        let random_walk = Scenario::Example(5);
+        assert_eq!(random_walk.label(), "Random walk");
+        app.world_mut()
+            .resource_mut::<Scenarios>()
+            .request(random_walk);
+        app.update();
+        let scenarios = app.world().resource::<Scenarios>();
+        assert_eq!(scenarios.route_seed(), Some(1));
+        assert_eq!(scenarios.seed_text, "1");
+        wait_for_frame(&mut app);
+
+        let mut scenarios = app.world_mut().resource_mut::<Scenarios>();
+        scenarios.seed_text = " 777 ".into();
+        assert!(scenarios.apply_seed_text());
+        assert_eq!(scenarios.route_seed(), Some(777));
+        app.update();
+        let scenarios = app.world().resource::<Scenarios>();
+        assert_eq!(scenarios.current, random_walk);
+        assert_eq!(scenarios.seed_text, "777");
+        assert_eq!(app.world().resource::<BridgeStats>().frames, 0, "restarted");
+        wait_for_frame(&mut app);
+
+        let mut scenarios = app.world_mut().resource_mut::<Scenarios>();
+        scenarios.seed_text = "not a seed".into();
+        assert!(!scenarios.apply_seed_text());
+        assert_eq!(scenarios.route_seed(), Some(777));
+    }
+
+    #[test]
+    fn new_seed_draws_a_different_short_seed_and_keeps_it_per_scene() {
+        let mut app = seed_app();
+        let random_walk = Scenario::Example(5);
+        app.world_mut()
+            .resource_mut::<Scenarios>()
+            .request(random_walk);
+        app.update();
+        let mut scenarios = app.world_mut().resource_mut::<Scenarios>();
+        scenarios.new_seed();
+        let seed = scenarios.route_seed().unwrap();
+        assert_ne!(seed, 1);
+        assert!(seed < NEW_SEED_LIMIT);
+        assert_eq!(scenarios.seed_text, seed.to_string());
+        app.update();
+        assert_eq!(app.world().resource::<Scenarios>().current, random_walk);
+
+        // Another scene keeps its own seed, and coming back keeps the new one.
+        let walk_stop_walk = Scenario::Example(6);
+        app.world_mut()
+            .resource_mut::<Scenarios>()
+            .request(walk_stop_walk);
+        app.update();
+        assert_eq!(app.world().resource::<Scenarios>().seed_text, "2");
+        app.world_mut()
+            .resource_mut::<Scenarios>()
+            .request(random_walk);
+        app.update();
+        assert_eq!(
+            app.world().resource::<Scenarios>().seed_text,
+            seed.to_string()
+        );
+    }
+
+    #[test]
+    fn scenes_without_a_route_have_no_seed() {
+        let mut app = seed_app();
+        app.world_mut()
+            .resource_mut::<Scenarios>()
+            .request(Scenario::Example(0));
+        app.update();
+        let mut scenarios = app.world_mut().resource_mut::<Scenarios>();
+        assert_eq!(scenarios.route_seed(), None);
+        assert_eq!(scenarios.seed_text, "");
+        scenarios.set_seed(5);
+        scenarios.new_seed();
+        assert_eq!(scenarios.route_seed(), None);
+        assert!(scenarios.requested.is_none(), "nothing restarts");
+        assert_eq!(scenarios.seed_of(Scenario::Demo), None);
     }
 }

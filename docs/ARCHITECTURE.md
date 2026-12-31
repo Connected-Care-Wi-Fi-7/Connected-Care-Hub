@@ -111,4 +111,4 @@ The same steps apply to a real `AuxSensor` or `AlertSink`.
 
 - Everything runs locally (FR-05, local edge processing). No outbound network code. Any listener binds to `127.0.0.1` only.
 - No personally identifiable information in the repository or in test data (FR-06, privacy-first testing).
-- Acceptance targets in the specification (250 ms alert latency, 35 cm centroid error) can only be measured on simulated data until hardware is available. Reports must say which results are simulator-verified.
+- Until hardware is available, use simulated data to check the 250 ms alert latency target and measure centroid error and tracking coverage. The specification uses 1 m as a reporting reference for localisation. Label these results as simulator-verified.

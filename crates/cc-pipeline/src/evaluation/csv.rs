@@ -11,6 +11,14 @@ use std::{
     path::Path,
 };
 
+fn escape(value: &str) -> String {
+    if value.contains([',', '"', '\n', '\r']) {
+        format!("\"{}\"", value.replace('"', "\"\""))
+    } else {
+        value.to_owned()
+    }
+}
+
 pub(crate) struct Export {
     samples: BufWriter<File>,
     summary: File,
@@ -77,23 +85,61 @@ impl Export {
         report: &EvaluationReport,
     ) -> Result<()> {
         self.samples.flush()?;
+        let mut fields = vec![
+            ("verification".to_owned(), "simulator-verified".to_owned()),
+            ("scene".into(), run.scene.clone()),
+            ("frames".into(), frames.to_string()),
+            ("seed".into(), run.seed.to_string()),
+            ("frame_rate_hz".into(), run.hz.to_string()),
+            ("route_seeds".into(), run.route_seeds()),
+            ("receiver".into(), run.receiver.clone()),
+            ("reflector_height_m".into(), run.reflector.to_string()),
+            ("height_source".into(), run.height_source().into()),
+            ("dimensions".into(), "XY".into()),
+        ];
+        for t in &report.thresholds {
+            fields.push((
+                format!("within_{}m_matched_pct", t.limit_m),
+                optional(t.matched_pct),
+            ));
+            fields.push((
+                format!("within_{}m_overall_pct", t.limit_m),
+                optional(t.overall_pct),
+            ));
+        }
         writeln!(
             self.summary,
-            "verification,frames,seed,frame_rate_hz,expected,matched,rmse_m"
+            "{}",
+            fields
+                .iter()
+                .map(|(k, _)| k.as_str())
+                .collect::<Vec<_>>()
+                .join(",")
         )?;
-        let coverage = report.coverage.as_ref();
         writeln!(
             self.summary,
-            "simulator-verified,{frames},{},{},{},{},{}",
-            run.seed,
-            run.hz,
-            coverage.map_or(0, |c| c.expected),
-            coverage.map_or(0, |c| c.matched),
-            optional(report.horizontal.map(|s| s.rmse_m))
+            "{}",
+            fields
+                .iter()
+                .map(|(_, v)| escape(v))
+                .collect::<Vec<_>>()
+                .join(",")
         )?;
         self.summary.flush()?;
         self.samples.get_ref().sync_all()?;
         self.summary.sync_all()?;
         self.stage.publish()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn metadata_with_separators_is_quoted() {
+        assert_eq!(escape("a,b"), "\"a,b\"");
+        assert_eq!(escape("a\"b"), "\"a\"\"b\"");
+        assert_eq!(escape("a\nb"), "\"a\nb\"");
     }
 }

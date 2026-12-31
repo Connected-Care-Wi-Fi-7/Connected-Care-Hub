@@ -41,6 +41,8 @@ const SCRIPTED_RADIUS: f32 = 0.27;
 const VOXEL_ALPHA: u8 = 90;
 /// How often the last measured position pulses, in pulses per second.
 const HELD_PULSE_HZ: f64 = 1.0;
+/// Opacity of alert zones on the floor, out of 255.
+const ZONE_ALPHA: u8 = 50;
 
 /// Spawns the 3D room and renders it while the plan shows the 3D view.
 pub struct RoomViewPlugin;
@@ -56,7 +58,7 @@ impl Plugin for RoomViewPlugin {
             .add_systems(
                 Update,
                 (
-                    resize, recolour, outline, radios, voxels, people, held, markings,
+                    resize, recolour, outline, radios, zones, voxels, people, held, markings,
                 ),
             );
     }
@@ -77,6 +79,8 @@ pub(crate) struct RoomView {
     pub(crate) grid: bool,
     /// Show scripted positions (the plan's "Scripted position" layer).
     pub(crate) scripted: bool,
+    /// Show alert zones on the floor.
+    pub(crate) zones: bool,
     /// Show access points and receivers.
     pub(crate) radios: bool,
     /// The camera position the panel has steered to, once it has one.
@@ -90,6 +94,7 @@ pub(crate) struct RoomView {
     voxel: Handle<StandardMaterial>,
     held: Handle<StandardMaterial>,
     cube: Handle<Mesh>,
+    area: Handle<Mesh>,
     person: Handle<Mesh>,
     body: Handle<Mesh>,
     ap_mesh: Handle<Mesh>,
@@ -98,6 +103,10 @@ pub(crate) struct RoomView {
 
 #[derive(Component)]
 struct Voxel;
+
+/// The coloured floor area of an alert zone.
+#[derive(Component)]
+struct Zone;
 
 /// An access point or receiver marker.
 #[derive(Component)]
@@ -172,6 +181,7 @@ fn setup(
         trails: true,
         scripted: true,
         grid: true,
+        zones: true,
         radios: true,
         orbit: None,
         texture: textures.add_image(EguiTextureHandle::Strong(image.clone())),
@@ -187,6 +197,7 @@ fn setup(
             ..matte(track_colour(ESTIMATED_TRACK_ID).bevy())
         }),
         cube: meshes.add(Cuboid::from_length(1.0)),
+        area: meshes.add(Plane3d::default().mesh().size(1.0, 1.0)),
         person: meshes.add(Sphere::new(1.0)),
         body: meshes.add(Cylinder::new(1.0, 1.0)),
         ap_mesh: meshes.add(Sphere::new(AP_RADIUS)),
@@ -354,6 +365,58 @@ fn radios(
             Mesh3d(mesh.clone()),
             MeshMaterial3d(material.clone()),
             Transform::from_translation(*point),
+            RenderLayers::layer(LAYER),
+        ));
+    }
+}
+
+/// Alert zones as coloured areas on the floor. They are part of the scene, so
+/// a person standing in front of one covers it. The outline is redrawn every
+/// frame, and the areas are rebuilt when they change.
+fn zones(
+    mut commands: Commands,
+    view: Res<RoomView>,
+    (room, overlay, theme): (Res<Room>, Res<StageOverlay>, Res<Theme>),
+    mut materials: ResMut<Assets<StandardMaterial>>,
+    old: Query<Entity, With<Zone>>,
+    mut gizmos: Gizmos<RoomGizmos>,
+    mut shown: Local<bool>,
+) {
+    let show = view.enabled && view.zones;
+    let areas = || {
+        (overlay.zones.iter().enumerate()).map(|(index, (_, min, max))| {
+            let [a, b] = [min, max].map(|[x, y]| room.floor_position(*x, *y));
+            (theme.zone_colour(index), a, b)
+        })
+    };
+    if show {
+        for (colour, a, b) in areas() {
+            // Just above the area, which is just above the floor.
+            let [a, b] = [a, b].map(|corner| corner + Vec3::Y * 0.008);
+            let corners = [a, a.with_x(b.x), b, b.with_x(a.x), a];
+            gizmos.linestrip(corners, colour.bevy());
+        }
+    }
+    let changed = room.is_changed() || overlay.is_changed() || theme.is_changed();
+    if !changed && show == *shown {
+        return;
+    }
+    *shown = show;
+    for entity in &old {
+        commands.entity(entity).despawn();
+    }
+    for (colour, a, b) in areas().filter(|_| show) {
+        let size = (b - a).abs().with_y(1.0);
+        commands.spawn((
+            Zone,
+            Mesh3d(view.area.clone()),
+            MeshMaterial3d(materials.add(StandardMaterial {
+                base_color: colour.bevy_alpha(ZONE_ALPHA),
+                alpha_mode: AlphaMode::Blend,
+                unlit: true,
+                ..default()
+            })),
+            Transform::from_translation((a + b) * 0.5 + Vec3::Y * 0.004).with_scale(size),
             RenderLayers::layer(LAYER),
         ));
     }

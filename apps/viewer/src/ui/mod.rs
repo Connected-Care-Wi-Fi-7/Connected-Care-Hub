@@ -383,6 +383,7 @@ fn draw_plan(
         view.size = plan.room_size;
         view.cells = plan.cells && !plan.simple;
         view.trails = plan.trails;
+        view.zones = plan.zones;
         view.scripted = plan.ghost && !plan.simple;
         view.grid = plan.grid;
         view.radios = !plan.simple;

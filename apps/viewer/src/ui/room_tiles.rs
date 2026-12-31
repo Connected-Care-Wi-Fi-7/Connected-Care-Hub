@@ -13,7 +13,7 @@ use super::{
 use crate::{
     alert_log::AlertLog,
     bridge::ReplayStatus,
-    theme::{Theme, TypeStep},
+    theme::{Rgb, Theme, TypeStep},
 };
 
 /// Smaller shifts are measurement noise, not movement, in metres.
@@ -140,12 +140,14 @@ enum Tone {
 
 struct Tile {
     icon: Icon,
+    /// The colour of the zone on the map, which makes the tiles its key.
+    zone: Option<Rgb>,
     name: String,
     value: String,
     tone: Tone,
 }
 
-fn tiles(feed: &Feed, log: &AlertLog, last: &LastSeen, now: f64) -> Vec<Tile> {
+fn tiles(theme: &Theme, feed: &Feed, log: &AlertLog, last: &LastSeen, now: f64) -> Vec<Tile> {
     let people = people(feed);
     let live = feed.stats.positions_available() && feed.occupancy.0.is_some();
     // The estimate also loses a person who keeps still, so no position is
@@ -161,6 +163,7 @@ fn tiles(feed: &Feed, log: &AlertLog, last: &LastSeen, now: f64) -> Vec<Tile> {
     };
     let mut tiles = vec![Tile {
         icon: Icon::Person,
+        zone: None,
         name: if feed.stats.replay == ReplayStatus::Finished {
             "In the room at the end".into()
         } else {
@@ -169,7 +172,7 @@ fn tiles(feed: &Feed, log: &AlertLog, last: &LastSeen, now: f64) -> Vec<Tile> {
         value: count,
         tone: if unsure { Tone::Quiet } else { Tone::Normal },
     }];
-    for (name, min, max) in &feed.overlay.zones {
+    for (index, (name, min, max)) in feed.overlay.zones.iter().enumerate() {
         let inside = (people.iter())
             .any(|(_, [x, y])| *x >= min[0] && *x < max[0] && *y >= min[1] && *y < max[1]);
         let fall = (log.ordered().take(log.unacknowledged_high()))
@@ -189,6 +192,7 @@ fn tiles(feed: &Feed, log: &AlertLog, last: &LastSeen, now: f64) -> Vec<Tile> {
         };
         tiles.push(Tile {
             icon: if fall { Icon::Warning } else { Icon::Zone },
+            zone: Some(theme.zone_colour(index)),
             name,
             value: value.into(),
             tone,
@@ -196,6 +200,7 @@ fn tiles(feed: &Feed, log: &AlertLog, last: &LastSeen, now: f64) -> Vec<Tile> {
     }
     tiles.push(Tile {
         icon: Icon::Clock,
+        zone: None,
         name: "Last movement".into(),
         value: match last.moved_at {
             Some(moved_at) => places::sentence(places::ago(now - moved_at)),
@@ -235,7 +240,13 @@ fn tile(ui: &Ui, theme: &Theme, rect: Rect, tile: &Tile) {
     let text = inner.with_min_x(centre.x + radius + theme.space(1.25));
     let middle = text.center().y;
     let muted = theme.text.muted.egui();
-    let name = text.with_max_y(middle).with_min_y(middle - body * 1.5);
+    let mut name = text.with_max_y(middle).with_min_y(middle - body * 1.5);
+    if let Some(colour) = tile.zone {
+        let size = vec2(body * 0.8, body * 0.8);
+        let key = Rect::from_center_size(name.left_center() + vec2(size.x * 0.5, 0.0), size);
+        p.rect_filled(key, 3.0, colour.egui());
+        name.min.x = key.right() + theme.space(0.75);
+    }
     widgets::line(p, name, &tile.name, theme.font(TypeStep::Meta), muted);
     let ink = match tile.tone {
         Tone::Alarm => theme.alarm.high,
@@ -266,7 +277,7 @@ pub(super) fn column(ui: &mut Ui, cx: &Status, plan: &mut Plan) {
         .auto_shrink([false, false])
         .show(ui, |ui| {
             let size = vec2(ui.available_width(), theme.size.body * 4.6);
-            for item in tiles(cx.feed, cx.log, cx.last, cx.now) {
+            for item in tiles(theme, cx.feed, cx.log, cx.last, cx.now) {
                 let (rect, _) = ui.allocate_exact_size(size, Sense::hover());
                 tile(ui, theme, rect, &item);
             }
@@ -284,7 +295,7 @@ pub(super) fn strip(ui: &mut Ui, cx: &Status) {
         .id_salt("room-strip")
         .auto_shrink([false, false])
         .show(ui, |ui| {
-            let mut tiles = tiles(cx.feed, cx.log, cx.last, cx.now);
+            let mut tiles = tiles(theme, cx.feed, cx.log, cx.last, cx.now);
             // Only two or three fit, so a place with a fall comes first.
             tiles.sort_by_key(|tile| tile.tone != Tone::Alarm);
             ui.horizontal(|ui| {

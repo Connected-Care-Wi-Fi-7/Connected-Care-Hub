@@ -64,6 +64,7 @@ impl RoomMap {
         let wanted = match design {
             Design::Current => {
                 plan.simple = false;
+                plan.zone_names = true;
                 self.base.take()
             }
             Design::RoomMap => {
@@ -135,6 +136,12 @@ pub(super) fn show(
     let mut centre = bounds.with_max_x(right.left() - gap);
     let engineering = mode == ViewMode::Engineering;
     controls.plan.simple = !engineering;
+    // The tiles are the key to the zone colours, unless they are hidden.
+    controls.plan.zone_names = if small {
+        engineering
+    } else {
+        view.panels.expanded
+    };
     let tiles = Status {
         theme,
         feed,

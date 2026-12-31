@@ -34,7 +34,9 @@ pub(super) struct Plan {
     /// Draw the scripted occupant behind each estimated position.
     pub(super) ghost: bool,
     ray: bool,
-    zones: bool,
+    pub(super) zones: bool,
+    /// Name every zone in 3D, because no status tile is there as the key.
+    pub(super) zone_names: bool,
     /// Show people and places only: no radios, track numbers or test layers.
     pub(super) simple: bool,
     /// Keep the whole room in view until someone moves the 3D camera.
@@ -64,6 +66,7 @@ impl Default for Plan {
             ghost: true,
             ray: true,
             zones: true,
+            zone_names: true,
             simple: false,
             whole_room: false,
             fitted: None,
@@ -163,9 +166,11 @@ impl Lens {
 
 impl Plan {
     /// The real-stage layers the layers menu has switched on.
-    fn overlays(&self, p: &Painter, theme: &Theme, lens: Lens, feed: &Feed) {
+    fn overlays(&self, ui: &Ui, p: &Painter, theme: &Theme, lens: Lens, feed: &Feed) {
         if self.zones {
-            overlays::zones(p, theme, lens, feed);
+            let over = ui.rect_contains_pointer(p.clip_rect());
+            let pointer = ui.input(|i| i.pointer.hover_pos()).filter(|_| over);
+            overlays::zones(p, theme, lens, feed, pointer, self.zone_names);
         }
         if self.ray && !self.simple {
             overlays::ray(p, theme, lens, feed);
@@ -314,7 +319,7 @@ impl Plan {
             let area = p.with_clip_rect(viewport);
             area.image(texture, viewport, uv, egui::Color32::WHITE);
             let lens = self.orbit_view(ui, theme, viewport, feed);
-            self.overlays(&area, theme, lens, feed);
+            self.overlays(ui, &area, theme, lens, feed);
             map_labels::show(ui, &area, theme, lens, feed, log, self);
             self.tools(ui, theme, inner, panels);
             return;
@@ -334,7 +339,7 @@ impl Plan {
         if self.cells && !self.simple {
             occupied_cells(&area, theme, projection, feed);
         }
-        self.overlays(&area, theme, Lens::Plan(projection), feed);
+        self.overlays(ui, &area, theme, Lens::Plan(projection), feed);
         map_labels::show(ui, &area, theme, Lens::Plan(projection), feed, log, self);
         self.tools(ui, theme, inner, panels);
         scale_bar(&p, theme, inner, projection.scale);

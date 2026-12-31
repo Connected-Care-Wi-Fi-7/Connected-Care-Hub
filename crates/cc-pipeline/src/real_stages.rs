@@ -5,7 +5,7 @@ use std::sync::mpsc::Receiver;
 use cc_alerts::AlertRulesError;
 use cc_core::{AlertSink, CsiSource, PluginConfig};
 use cc_dsp::{Antennas, SessionConfig, Side};
-use cc_mapping::{PlanarMapper, PlanarMapperError, SpaceConfig};
+use cc_mapping::{PlanarMapper, PlanarMapperError, SpaceConfig, Tracker, TrackerError};
 use cc_sim::{InvalidFrameRate, RadioLayout, Scene, SimulatedSource};
 use thiserror::Error;
 
@@ -137,6 +137,9 @@ pub enum SpawnRealStagesError {
     /// The planar mapper rejected the geometry.
     #[error(transparent)]
     Mapper(#[from] PlanarMapperError),
+    /// The tracker settings are unusable.
+    #[error(transparent)]
+    Tracker(#[from] TrackerError),
     /// The alert zones cannot be used together.
     #[error(transparent)]
     Rules(#[from] AlertRulesError),
@@ -163,12 +166,13 @@ impl From<PipelineError> for SpawnRealStagesError {
 /// Every alert is appended to the alert log, then published to `sink`
 /// through a [`RetryingSink`] that records alerts it gives up on in the
 /// undelivered log. Missing log directories are created. Each frame also
-/// carries the scripted positions. The estimated track borrows its height
-/// from the nearest scripted occupant, because the planar mapper cannot
-/// estimate height (simulator only).
+/// carries the scripted positions. A [`Tracker`] gives the estimated
+/// positions stable IDs. Each estimate borrows its height from the nearest
+/// scripted occupant, because the planar mapper cannot estimate height
+/// (simulator only).
 ///
 /// # Errors
-/// Returns an error if the layout, space, settings or log files are unusable,
+/// Returns an error if the layout, space, tracker settings or log files are unusable,
 /// or the pipeline threads cannot be started.
 pub fn spawn_real_stages(
     config: &PluginConfig,
@@ -199,7 +203,8 @@ pub fn spawn_real_stages(
         inputs.alerts.retry,
         sink,
     )?;
-    let mapping = EstimatedMapping::new(mapper, source.shared_scene());
+    let mut mapping =
+        EstimatedMapping::new(mapper, Tracker::new(inputs.tracker)?, source.shared_scene());
 
     let mut stages = assemble_stages(
         config,

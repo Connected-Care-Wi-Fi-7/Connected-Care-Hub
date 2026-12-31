@@ -5,7 +5,7 @@ use std::{
 
 use cc_alerts::{AlertsConfig, AlertsConfigError};
 use cc_core::{PluginConfig, PluginConfigError};
-use cc_mapping::{SpaceConfig, SpaceConfigLoadError};
+use cc_mapping::{SpaceConfig, SpaceConfigLoadError, TrackerConfig};
 use cc_sim::{LayoutError, RadioLayout, Scene, SceneLoadError};
 use serde::Deserialize;
 use thiserror::Error;
@@ -51,6 +51,10 @@ pub struct RealStagesConfig {
     /// the alert log's default.
     #[serde(default = "default_undelivered_log")]
     pub undelivered_log: PathBuf,
+    /// The optional `[real_stages.tracker]` table. Missing keys take the
+    /// [`TrackerConfig`] defaults.
+    #[serde(default)]
+    pub tracker: TrackerConfig,
 }
 
 fn default_alert_log() -> PathBuf {
@@ -74,6 +78,8 @@ pub struct RealStagesInputs {
     pub alert_log: PathBuf,
     /// Resolved path of the undelivered-alert log.
     pub undelivered_log: PathBuf,
+    /// Tracker gate and gap settings.
+    pub tracker: TrackerConfig,
 }
 
 /// Scripted replay inputs resolved relative to the pipeline config file.
@@ -218,6 +224,7 @@ fn load_real_stages(
         reflector_height_m: real.reflector_height_m,
         alert_log: directory.join(real.alert_log),
         undelivered_log: directory.join(real.undelivered_log),
+        tracker: real.tracker,
     })
 }
 
@@ -350,6 +357,19 @@ mod tests {
         assert_eq!(real.alert_log, Path::new("logs/alerts.jsonl"));
         assert_eq!(real.undelivered_log, Path::new("logs/undelivered.jsonl"));
         assert_eq!(real.reflector_height_m, None);
+        assert_eq!(real.tracker, TrackerConfig::default());
+    }
+
+    #[test]
+    fn real_stages_read_the_tracker_table() {
+        let config = format!(
+            "{}{REAL_STAGES}[real_stages.tracker]\ngate_m = 0.4\n",
+            include_str!("../../../config/ground-truth.example.toml")
+        );
+        let (_, ground_truth) = parse_pipeline_config(&config).unwrap();
+        let tracker = ground_truth.unwrap().real_stages.unwrap().tracker;
+        assert_eq!(tracker.gate_m, 0.4);
+        assert_eq!(tracker.max_gap_ms, TrackerConfig::default().max_gap_ms);
     }
 
     #[test]

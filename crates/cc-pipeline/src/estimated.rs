@@ -1,9 +1,9 @@
-//! Turns `PlanarMapper` occupancy into a track, beside the scripted occupants.
+//! Turns `PlanarMapper` occupancy into tracks, beside the scripted occupants.
 
 use std::sync::Arc;
 
 use cc_core::{Position, ProcessedFrame, Track};
-use cc_mapping::PlanarMapper;
+use cc_mapping::{PlanarMapper, Tracker};
 use cc_sim::Scene;
 
 use crate::{
@@ -11,42 +11,43 @@ use crate::{
     pipeline::{FrameDiagnostics, HeightSource, MappingOutput, StageError},
 };
 
-/// The track ID given to the single estimated position. Multi-occupant
-/// tracking is #24.
-pub const ESTIMATED_TRACK_ID: u64 = 1;
-
-/// Maps each processed frame with a [`PlanarMapper`] and pairs the estimate
-/// with the scripted occupants of the scene that produced it.
+/// Maps each processed frame with a [`PlanarMapper`], gives the centroids
+/// stable IDs with a [`Tracker`] and pairs them with the scripted occupants
+/// of the scene that produced them.
 ///
-/// The first centroid becomes track [`ESTIMATED_TRACK_ID`]. The mapper
-/// cannot estimate height, so the track takes half the body height of the
-/// nearest scripted occupant, the same z scripted replay gives, so both modes
-/// feed the stub fall classifier the same drop. This only works on the
-/// simulator.
+/// The mapper cannot estimate height, so each centroid takes half the body
+/// height of the nearest scripted occupant, the same z scripted replay gives,
+/// so both modes feed the stub fall classifier the same drop. This only works
+/// on the simulator.
 pub struct EstimatedMapping {
     mapper: PlanarMapper,
+    tracker: Tracker,
     scene: Arc<Scene>,
 }
 
 impl EstimatedMapping {
-    /// Pairs `mapper` with the scene the simulator is playing.
-    pub fn new(mapper: PlanarMapper, scene: Arc<Scene>) -> Self {
-        Self { mapper, scene }
+    /// Pairs `mapper` and `tracker` with the scene the simulator is playing.
+    pub fn new(mapper: PlanarMapper, tracker: Tracker, scene: Arc<Scene>) -> Self {
+        Self {
+            mapper,
+            tracker,
+            scene,
+        }
     }
 
-    /// Maps one frame.
+    /// Maps one frame. Frames must arrive in capture order.
     ///
     /// # Errors
     /// Returns an error if the capture time is outside the scene.
-    pub fn map(&self, frame: &ProcessedFrame) -> Result<MappingOutput, StageError> {
+    pub fn map(&mut self, frame: &ProcessedFrame) -> Result<MappingOutput, StageError> {
         let timestamp = frame.captured_at_ns;
         let occupancy = self.mapper.map(frame);
         let scripted = scripted_tracks(&self.scene, timestamp).ok_or_else(|| {
             StageError(format!("capture at {timestamp} ns is outside the scene").into())
         })?;
-        let tracks = occupancy
+        let detections: Vec<_> = occupancy
             .centroids
-            .first()
+            .iter()
             .map(|centroid| {
                 let distance = |track: &Track| {
                     (track.position.x - centroid.x).hypot(track.position.y - centroid.y)
@@ -55,18 +56,14 @@ impl EstimatedMapping {
                     .iter()
                     .min_by(|(a, _), (b, _)| distance(a).total_cmp(&distance(b)))
                     .map(|(_, height)| *height / 2.0);
-                Track {
-                    id: ESTIMATED_TRACK_ID,
-                    position: Position {
-                        x: centroid.x,
-                        y: centroid.y,
-                        z: height,
-                    },
-                    timestamp,
+                Position {
+                    x: centroid.x,
+                    y: centroid.y,
+                    z: height,
                 }
             })
-            .into_iter()
             .collect();
+        let tracks = self.tracker.update(timestamp, &detections);
         Ok(MappingOutput {
             occupancy,
             tracks,
@@ -83,7 +80,7 @@ impl EstimatedMapping {
 #[cfg(test)]
 mod tests {
     use cc_core::{CsiLayout, CsiTensor, ReflectionObservation};
-    use cc_mapping::{SpaceConfig, VoxelGrid};
+    use cc_mapping::{SpaceConfig, TrackerConfig, VoxelGrid};
 
     use super::*;
 
@@ -113,7 +110,11 @@ mod tests {
             VoxelGrid::new(&space).unwrap(),
         )
         .unwrap();
-        EstimatedMapping::new(mapper, Arc::new(Scene::from_toml(SCENE).unwrap()))
+        EstimatedMapping::new(
+            mapper,
+            Tracker::new(TrackerConfig::default()).unwrap(),
+            Arc::new(Scene::from_toml(SCENE).unwrap()),
+        )
     }
 
     fn frame(captured_at_ns: u64, reflections: Vec<ReflectionObservation>) -> ProcessedFrame {
@@ -143,7 +144,7 @@ mod tests {
         let [track] = mapped.tracks.as_slice() else {
             panic!("expected one track");
         };
-        assert_eq!(track.id, ESTIMATED_TRACK_ID);
+        assert_eq!(track.id, 1, "the first track");
         assert!((track.position.x - 2.25).abs() < 1e-12);
         assert_eq!(track.position.z, Some(0.8), "half of occupant 4's 1.6 m");
         assert_eq!(track.timestamp, 10);

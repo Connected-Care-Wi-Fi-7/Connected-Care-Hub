@@ -9,7 +9,7 @@ use std::{
 
 use cc_alerts::AlertsConfig;
 use cc_core::{Alert, AlertKind, PluginConfig};
-use cc_mapping::SpaceConfig;
+use cc_mapping::{SpaceConfig, TrackerConfig};
 use cc_pipeline::{
     FakeAlertSink, FakeOptions, HeightSource, PipelineOutput, RealStagesInputs,
     parse_pipeline_config, real_stage_source, spawn_ground_truth, spawn_real_stages,
@@ -71,6 +71,7 @@ fn run(scene: &str) -> (Vec<PipelineOutput>, Vec<Alert>, usize) {
         reflector_height_m: None,
         alert_log: logs.join("alerts.jsonl"),
         undelivered_log: logs.join("undelivered.jsonl"),
+        tracker: TrackerConfig::default(),
     };
     let scene_path = repo(&format!("crates/cc-sim/scenes/{scene}.toml"));
     let source =
@@ -111,6 +112,7 @@ fn walk_produces_estimated_tracks_near_the_scripted_position() {
     let mut errors = Vec::new();
     for frame in &frames {
         let PipelineOutput::Frame {
+            occupancy,
             tracks,
             diagnostics,
             timings,
@@ -123,7 +125,10 @@ fn walk_produces_estimated_tracks_near_the_scripted_position() {
         assert_eq!(diagnostics.height_source, HeightSource::Scripted);
         assert!(diagnostics.estimated);
         assert!(timings.end_to_end > timings.dsp);
-        if let [track] = tracks.as_slice() {
+        // A held track keeps the time of its last measurement.
+        if let [track] = tracks.as_slice()
+            && track.timestamp == occupancy.timestamp
+        {
             assert_eq!(track.position.z, Some(0.875), "half the body height");
             assert_eq!(diagnostics.reflections.len(), 1);
             let truth = &diagnostics.ground_truth[0].position;
@@ -134,6 +139,28 @@ fn walk_produces_estimated_tracks_near_the_scripted_position() {
     assert!(errors.len() > 400, "{} estimates", errors.len());
     let mean = errors.iter().sum::<f64>() / errors.len() as f64;
     assert!(mean < 0.25, "mean error {mean} m");
+}
+
+#[test]
+fn walk_keeps_one_track_id_throughout() {
+    let (frames, _, _) = run("walk");
+    let (mut measured, mut held) = (0, 0);
+    for frame in &frames {
+        let PipelineOutput::Frame {
+            occupancy, tracks, ..
+        } = frame
+        else {
+            unreachable!()
+        };
+        for track in tracks {
+            assert_eq!(track.id, 1, "at {} ns", occupancy.timestamp);
+            let age = occupancy.timestamp - track.timestamp;
+            assert!(age <= 1_000_000_000, "held for at most 1 s");
+            if age == 0 { measured += 1 } else { held += 1 }
+        }
+    }
+    assert!(measured > 400, "{measured} measured frames");
+    assert!(held > 0, "brief gaps hold the last position");
 }
 
 #[test]

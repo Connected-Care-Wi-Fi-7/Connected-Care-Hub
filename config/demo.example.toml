@@ -25,6 +25,11 @@ alerts = "alerts.example.toml"
 alert_log = "../logs/alerts.jsonl"
 undelivered_log = "../logs/undelivered.jsonl"
 
+# Tracker settings (#120). Every key is optional; these are the defaults.
+# [real_stages.tracker]
+# gate_m = 1.0       # furthest a detection can be from a track's last position
+# max_gap_ms = 1000  # time a track is held at its last position, then expires
+
 # Tracks sit at half the body height, so fall.toml drops 0.75 m. The real
 # stages only see the last 0.5 m of it, once the reflection appears, and
 # sit.toml drops under 0.2 m in any 500 ms window. 0.35 m lies between.

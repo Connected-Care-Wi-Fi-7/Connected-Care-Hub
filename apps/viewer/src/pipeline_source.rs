@@ -18,7 +18,7 @@ use bevy::prelude::{
 };
 use cc_alerts::AlertsConfig;
 use cc_core::PluginConfig;
-use cc_mapping::SpaceConfig;
+use cc_mapping::{SpaceConfig, TrackerConfig};
 use cc_pipeline::{
     FakeOptions, IngestClock, PipelineOptions, PipelineOutput, RealStagesInputs, RunningPipeline,
     Stages, StopHandle,
@@ -250,6 +250,7 @@ pub(crate) fn example(
         reflector_height_m: None,
         alert_log: logs.join("alerts.jsonl"),
         undelivered_log: logs.join("undelivered.jsonl"),
+        tracker: TrackerConfig::default(),
     };
     Ok(prepare_real(config, scene, space, REAL_STAGE_RATE_HZ, 42, inputs)?.1)
 }

@@ -455,7 +455,7 @@ fn real_stage_layers_show_zones_and_the_scripted_position() {
 }
 
 #[test]
-fn a_reflection_gap_holds_only_the_plan_marker_until_recovery_or_timeout() {
+fn a_held_track_shows_only_the_plan_marker_until_it_is_measured_or_expires() {
     use crate::bridge::{self, LatestTracks};
     let mut h = Harness::new(1280., 760.);
     let layout = cc_sim::RadioLayout::from_toml(include_str!(
@@ -466,20 +466,23 @@ fn a_reflection_gap_holds_only_the_plan_marker_until_recovery_or_timeout() {
         Some(Devices::from_layout(&layout, [0.; 3]));
     let (tx, rx) = bridge::channel();
     h.app.add_plugins(bridge::BridgePlugin).insert_resource(rx);
-    let frame = |h: &mut Harness, ms: u64, measured: bool| {
+    // `measured_ms` is the track's last measurement, as the tracker reports
+    // it: the frame time when measured, earlier while held, `None` once expired.
+    let frame = |h: &mut Harness, ms: u64, measured_ms: Option<u64>| {
         let timestamp = ms * 1_000_000;
+        let measured = measured_ms == Some(ms);
         // During the first Long walk crossing the scripted ring moves
         // away from the estimate and competes with its label for space.
         let mut track = cc_core::Track {
-            id: cc_pipeline::ESTIMATED_TRACK_ID,
-            timestamp,
+            id: 3,
+            timestamp: measured_ms.unwrap_or(ms) * 1_000_000,
             position: cc_core::Position {
                 x: 0.84,
                 y: 0.77,
                 z: Some(1.75),
             },
         };
-        let tracks = measured.then(|| track.clone()).into_iter().collect();
+        let tracks = measured_ms.map(|_| track.clone()).into_iter().collect();
         if !measured {
             track.position.x = 2.16;
         }
@@ -513,11 +516,14 @@ fn a_reflection_gap_holds_only_the_plan_marker_until_recovery_or_timeout() {
             .into_iter()
             .any(|(text, _)| text == "no reflection")
     };
-    assert!(!frame(&mut h, 0, false), "no position during warm-up");
-    assert!(!frame(&mut h, 100, true));
-    assert!(frame(&mut h, 135, false), "show the last measured position");
+    assert!(!frame(&mut h, 0, None), "no position during warm-up");
+    assert!(!frame(&mut h, 100, Some(100)));
+    assert!(
+        frame(&mut h, 135, Some(100)),
+        "show the last measured position"
+    );
     let world = h.app.world();
-    assert!(world.resource::<LatestTracks>().0.is_empty());
+    assert_eq!(world.resource::<LatestTracks>().0.len(), 1);
     assert!(
         world
             .resource::<LatestOccupancy>()
@@ -528,13 +534,15 @@ fn a_reflection_gap_holds_only_the_plan_marker_until_recovery_or_timeout() {
             .is_empty()
     );
     assert_eq!(world.resource::<LatestDiagnostics>().position_error_m, None);
-    assert!(!frame(&mut h, 500, true), "live estimate replaces the hold");
-    assert!(frame(&mut h, 535, false));
-    (h.width, h.height) = (640., 480.);
-    assert!(frame(&mut h, 2565, false), "cover the Long walk crossing");
     assert!(
-        !frame(&mut h, 2635, false),
-        "empty frames must not extend the hold"
+        !frame(&mut h, 500, Some(500)),
+        "live estimate replaces the hold"
+    );
+    (h.width, h.height) = (640., 480.);
+    assert!(frame(&mut h, 1_500, Some(500)), "held for up to 1 s");
+    assert!(
+        !frame(&mut h, 1_505, None),
+        "gone once the tracker expires it"
     );
 }
 

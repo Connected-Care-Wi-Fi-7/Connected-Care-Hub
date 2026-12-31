@@ -1,7 +1,6 @@
 //! Real-stage layers on the plan: alert zones and the reflection ray.
 
 use bevy_egui::egui::{Align2, Painter, Rect, Shape, Stroke, StrokeKind, vec2};
-use cc_pipeline::ESTIMATED_TRACK_ID;
 
 use super::{Feed, plan::Projection};
 use crate::theme::{Theme, TypeStep};
@@ -38,7 +37,8 @@ pub(super) fn ray(p: &Painter, t: &Theme, projection: Projection, feed: &Feed) {
     let Some(reflection) = feed.pipeline.frame.reflections.first() else {
         return;
     };
-    let reach = feed.trails.active.get(&ESTIMATED_TRACK_ID).map_or_else(
+    // The reflection belongs to a measured track, not a held one.
+    let reach = feed.trails.active.values().find(|t| !t.held).map_or_else(
         || feed.room.footprint().length(),
         |trail| receiver.distance(trail.latest),
     );

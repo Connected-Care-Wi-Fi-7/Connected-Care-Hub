@@ -282,9 +282,12 @@ impl LatestDiagnostics {
         self.frame.estimated
     }
 
-    fn update(&mut self, frame: FrameDiagnostics, tracks: &[Track]) {
-        self.position_error_m = match tracks {
-            [track] if frame.estimated => frame
+    /// Compares only a track measured at `frame_ns`: a held track keeps the
+    /// time of its last measurement.
+    fn update(&mut self, frame: FrameDiagnostics, tracks: &[Track], frame_ns: u64) {
+        let mut measured = tracks.iter().filter(|track| track.timestamp == frame_ns);
+        self.position_error_m = match (measured.next(), measured.next()) {
+            (Some(track), None) if frame.estimated => frame
                 .ground_truth
                 .iter()
                 .map(|truth| {
@@ -469,7 +472,7 @@ pub fn drain_pipeline(
                     } => {
                         stats.frames += 1;
                         stats.state_latency = Some(now.saturating_duration_since(ingested_at));
-                        diagnostics.update(*frame_diagnostics, &latest);
+                        diagnostics.update(*frame_diagnostics, &latest, frame.timestamp);
                         latency.record(timings);
                         occupancy.0 = Some(frame);
                         tracks.0 = latest;
@@ -632,7 +635,11 @@ mod tests {
                     cells: vec![cc_core::OccupancyState::Empty],
                 },
             },
-            tracks: vec![track(timestamp)],
+            // Measured in this frame, so its timestamp is the frame's.
+            tracks: vec![Track {
+                timestamp,
+                ..track(timestamp)
+            }],
             ingested_at: Instant::now(),
             diagnostics: Box::default(),
             timings: StageTimings::default(),
@@ -686,6 +693,26 @@ mod tests {
         assert_eq!(rows[0].1, Some(Duration::from_millis(2)));
         assert_eq!(rows[0].2, Some(Duration::from_millis(3)));
         assert_eq!(rows[3].2, Some(Duration::from_millis(2)));
+
+        // A held track keeps its last measurement time and has no error.
+        tx.send(PipelineOutput::Frame {
+            occupancy: OccupancyFrame {
+                timestamp: 2,
+                ..occupancy
+            },
+            tracks,
+            ingested_at: Instant::now(),
+            diagnostics: Box::new(FrameDiagnostics {
+                ground_truth: vec![scripted],
+                estimated: true,
+                ..FrameDiagnostics::default()
+            }),
+            timings: StageTimings::default(),
+        })
+        .unwrap();
+        app.update();
+        let latest = app.world().resource::<LatestDiagnostics>();
+        assert_eq!(latest.position_error_m, None);
     }
 
     #[test]

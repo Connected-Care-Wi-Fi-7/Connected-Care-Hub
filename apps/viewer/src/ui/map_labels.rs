@@ -1,7 +1,6 @@
 //! Diagram markers with short leaders and collision-aware label placement.
 
 use bevy_egui::egui::{self, Painter, Pos2, Rect, Sense, Shape, Stroke, StrokeKind, Ui, vec2};
-use cc_pipeline::ESTIMATED_TRACK_ID;
 
 use super::{
     Feed,
@@ -51,15 +50,6 @@ pub(super) fn show(
             });
         }
     }
-    if let Some(point) = feed.trails.held_position() {
-        points.push(Mark {
-            position: projection.project(point),
-            selection: Some(Selection::Track(ESTIMATED_TRACK_ID)),
-            label: "no reflection".into(),
-            urgent: false,
-            style: MarkStyle::Held,
-        });
-    }
     let trails = &feed.trails.active;
     for (&id, trail) in trails {
         let position = projection.project(trail.position(now, theme));
@@ -94,9 +84,17 @@ pub(super) fn show(
         points.push(Mark {
             position,
             selection: Some(Selection::Track(id)),
-            label: format!("Track {id}"),
+            label: if trail.held {
+                "no reflection".into()
+            } else {
+                format!("Track {id}")
+            },
             urgent,
-            style: MarkStyle::Normal,
+            style: if trail.held {
+                MarkStyle::Held
+            } else {
+                MarkStyle::Normal
+            },
         });
     }
     for centre in feed
@@ -105,7 +103,7 @@ pub(super) fn show(
     {
         // The demo delivers both an occupancy centroid and the corresponding
         // track on each tick. Do not draw a second person at that reading.
-        if !trails.values().any(|t| t.latest == centre) {
+        if !trails.values().any(|t| !t.held && t.latest == centre) {
             points.push(Mark {
                 position: projection.project(centre),
                 selection: None,
@@ -138,9 +136,9 @@ pub(super) fn show(
     points.retain(|point| bounds.contains(point.position));
     let marker_rect = |position| Rect::from_center_size(position, vec2(size, size));
     let mut occupied: Vec<_> = points.iter().map(|m| marker_rect(m.position)).collect();
-    // Reserve the warning first, even with ordinary labels hidden. The
+    // Reserve the warnings first, even with ordinary labels hidden. The
     // scripted ring still paints behind the last measured position.
-    if let Some(held) = points.iter().find(|m| m.style == MarkStyle::Held) {
+    for held in points.iter().filter(|m| m.style == MarkStyle::Held) {
         label(
             p,
             theme,

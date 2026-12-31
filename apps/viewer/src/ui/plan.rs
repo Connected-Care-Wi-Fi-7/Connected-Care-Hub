@@ -33,6 +33,8 @@ pub(super) struct Plan {
     pub(super) ghost: bool,
     ray: bool,
     zones: bool,
+    /// The side each label took last frame, so it stays put while it fits.
+    pub(super) label_sides: map_labels::LabelSides,
 }
 
 impl Default for Plan {
@@ -49,6 +51,7 @@ impl Default for Plan {
             ghost: true,
             ray: true,
             zones: true,
+            label_sides: map_labels::LabelSides::default(),
         }
     }
 }

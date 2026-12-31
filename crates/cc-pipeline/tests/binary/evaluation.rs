@@ -138,5 +138,75 @@ fn invalid_thresholds_are_rejected_before_export() {
     }
 }
 
+fn baseline(scene: &str, frames: usize, min_coverage: f64, max_rmse: f64, max_gap: f64) {
+    let fixture = Fixture::new(scene, scene);
+    let (summary, _) = fixture.run("baseline", &[]);
+    let s = fields(&summary);
+    let number = |k: &str| s[k].parse::<f64>().unwrap();
+    assert_eq!((s["mode"], s["scene"]), ("single-baseline", scene));
+    assert_eq!(s["expected"], frames.to_string());
+    let route = match scene {
+        "walk-stop-walk.toml" => "1:2",
+        "random-walk.toml" => "1:1",
+        _ => "",
+    };
+    for (key, value) in [
+        ("seed", "42"),
+        ("route_seeds", route),
+        ("frame_rate_hz", "200"),
+        ("noise", "true"),
+        ("attenuation", "true"),
+        ("receiver", "rx1"),
+        ("mapper", "PlanarMapper"),
+        ("dimensions", "XY"),
+        ("height_source", "scripted"),
+        ("reflector_height_m", "1"),
+        ("voxel_size_m", "0.5"),
+        ("center_frequency_hz", "6025000000"),
+        ("bandwidth_mhz", "160"),
+        ("tone_sampling", "uniform:8"),
+    ] {
+        assert_eq!(s[key], value, "changed benchmark setting {key}");
+    }
+    for (prefix, expected) in [
+        ("origin", [0., 0., 0.]),
+        ("room", [5., 4., 2.5]),
+        ("router", [0., 0., 1.]),
+        ("rx0", [3., 0., 1.]),
+        ("rx1", [3.02, 0., 1.]),
+    ] {
+        for (axis, value) in ["x", "y", "z"].into_iter().zip(expected) {
+            let key = format!("{prefix}_{axis}_m");
+            assert!((number(&key) - value).abs() < 1e-10, "{key}");
+        }
+    }
+    for threshold in ["0.25", "0.5", "0.75", "1", "1.5", "2"] {
+        assert!(s.contains_key(format!("within_{threshold}m_overall_pct").as_str()));
+    }
+    assert!(number("coverage_pct") >= min_coverage, "{summary}");
+    assert!(number("rmse_m") <= max_rmse, "{summary}");
+    assert!(number("longest_dropout_s") <= max_gap, "{summary}");
+}
+
+#[test]
+fn walk_baseline() {
+    baseline("walk.toml", 800, 78., 0.050, 0.85);
+}
+
+#[test]
+fn viewer_walk_baseline() {
+    baseline("viewer-walk.toml", 3600, 55., 0.030, 2.3);
+}
+
+#[test]
+fn walk_stop_walk_baseline() {
+    baseline("walk-stop-walk.toml", 12000, 41., 0.046, 31.);
+}
+
+#[test]
+fn random_walk_baseline() {
+    baseline("random-walk.toml", 12000, 80., 0.043, 3.1);
+}
+
 #[path = "evaluation/failures.rs"]
 mod failures;

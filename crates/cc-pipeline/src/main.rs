@@ -76,14 +76,18 @@ fn main() -> Result<()> {
     let mut errors = Vec::new();
     for output in outputs {
         if let PipelineOutput::Frame {
+            occupancy,
             tracks,
             diagnostics,
             ..
         } = &output
-            && let [track] = tracks.as_slice()
             && diagnostics.estimated
         {
-            errors.extend(position_error(track, &diagnostics.ground_truth));
+            errors.extend(frame_error(
+                tracks,
+                occupancy.timestamp,
+                &diagnostics.ground_truth,
+            ));
         }
         if let PipelineOutput::Alert(alert) = output {
             let kind = match alert.kind {
@@ -111,6 +115,17 @@ fn main() -> Result<()> {
     Ok(())
 }
 
+/// The position error of a frame with exactly one track measured at
+/// `frame_ns`. A held track keeps the time of its last measurement, so it
+/// is left out.
+fn frame_error(tracks: &[Track], frame_ns: u64, scripted: &[Track]) -> Option<f64> {
+    let mut measured = tracks.iter().filter(|track| track.timestamp == frame_ns);
+    match (measured.next(), measured.next()) {
+        (Some(track), None) => position_error(track, scripted),
+        _ => None,
+    }
+}
+
 /// Floor distance from an estimated track to the nearest scripted occupant.
 fn position_error(track: &Track, scripted: &[Track]) -> Option<f64> {
     scripted
@@ -119,4 +134,32 @@ fn position_error(track: &Track, scripted: &[Track]) -> Option<f64> {
             (track.position.x - truth.position.x).hypot(track.position.y - truth.position.y)
         })
         .min_by(f64::total_cmp)
+}
+
+#[cfg(test)]
+mod tests {
+    use cc_core::Position;
+
+    use super::*;
+
+    fn track(id: u64, x: f64, timestamp: u64) -> Track {
+        Track {
+            id,
+            position: Position { x, y: 0.0, z: None },
+            timestamp,
+        }
+    }
+
+    #[test]
+    fn only_a_track_measured_in_the_frame_counts_towards_the_error() {
+        let truth = [track(9, 1.0, 10)];
+        assert_eq!(frame_error(&[track(1, 1.5, 10)], 10, &truth), Some(0.5));
+        assert_eq!(frame_error(&[track(1, 1.5, 5)], 10, &truth), None, "held");
+        // The held track is left out, so the measured one still counts.
+        let tracks = [track(1, 3.0, 5), track(2, 1.25, 10)];
+        assert_eq!(frame_error(&tracks, 10, &truth), Some(0.25));
+        let both = [track(1, 3.0, 10), track(2, 1.25, 10)];
+        assert_eq!(frame_error(&both, 10, &truth), None, "ambiguous");
+        assert_eq!(frame_error(&[], 10, &truth), None);
+    }
 }

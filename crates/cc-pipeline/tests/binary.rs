@@ -199,3 +199,6 @@ fn multi_rejects_fake_stages() {
     assert!(!output.status.success());
     assert!(String::from_utf8_lossy(&output.stderr).contains("--multi requires"));
 }
+
+#[path = "binary/evaluation.rs"]
+mod evaluation;

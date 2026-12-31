@@ -175,7 +175,7 @@ const OKABE_ITO: [Rgb; 7] = [
 /// Alert zone colours. No red, which means a fall, and none of the track
 /// colours, so a zone is not mistaken for a person.
 const ZONES_ON_LIGHT: [Rgb; 4] = [
-    Rgb::hex(0x00705c),
+    Rgb::hex(0x00754a),
     Rgb::hex(0x7a3fc4),
     Rgb::hex(0x666600),
     Rgb::hex(0xa3308a),

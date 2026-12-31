@@ -19,77 +19,114 @@ use crate::{
 /// Smaller shifts are measurement noise, not movement, in metres.
 const MOVED: f64 = 0.15;
 
-/// Where a person was last seen and last moved, kept after the feed is lost.
+/// How long the place of someone who is no longer detected is kept, in
+/// seconds. If they are found there again, that is not a movement.
+const REMEMBERED: f64 = 600.0;
+
+/// The point a person has stayed close to since they last moved.
 #[derive(Clone, Debug, PartialEq)]
-struct Seen {
+struct Anchor {
+    /// The track, when the source gives one.
+    id: Option<u64>,
     point: [f64; 2],
-    place: Option<String>,
     seen_at: f64,
-    moved_at: f64,
 }
 
-/// Remembers the last person seen in this session.
+/// Where people were last seen and when any of them last moved, kept after
+/// the feed is lost.
 #[derive(Default)]
-pub(super) struct LastSeen(Option<Seen>);
+pub(super) struct LastSeen {
+    anchors: Vec<Anchor>,
+    place: Option<String>,
+    seen_at: Option<f64>,
+    moved_at: Option<f64>,
+}
 
 impl LastSeen {
     /// Reads the newest positions. Call once per frame.
     pub(super) fn observe(&mut self, feed: &Feed, now: f64) {
         if feed.occupancy.0.is_none() {
             // A new session has started.
-            self.0 = None;
+            *self = Self::default();
         }
-        // With several people, any of them moving counts as movement, but
-        // compare a person with themselves: follow the lowest track ID.
-        let Some(point) = people(feed).into_iter().next() else {
+        let people = people(feed);
+        if people.is_empty() {
             return;
-        };
-        let place = feed.overlay.zone_at(point).map(str::to_owned);
-        let still = self.0.as_ref().filter(|seen| {
-            let [dx, dy] = [point[0] - seen.point[0], point[1] - seen.point[1]];
-            dx.hypot(dy) < MOVED
-        });
-        self.0 = Some(match still {
-            Some(seen) => Seen {
-                place,
-                seen_at: now,
-                ..seen.clone()
-            },
-            None => Seen {
-                point,
-                place,
-                seen_at: now,
-                moved_at: now,
-            },
-        });
+        }
+        self.see(&people, now);
+        // With people in different places there is no single place to name.
+        let mut places = people.iter().map(|(_, point)| feed.overlay.zone_at(*point));
+        let first = places.next().flatten();
+        self.place = (first.filter(|_| places.all(|place| place == first))).map(str::to_owned);
+    }
+
+    /// Compares each person with their own last position, so anyone moving
+    /// counts, and one person is never compared with another.
+    fn see(&mut self, people: &[(Option<u64>, [f64; 2])], now: f64) {
+        self.seen_at = Some(now);
+        for &(id, point) in people {
+            let near = |anchor: &Anchor| {
+                let [dx, dy] = [point[0] - anchor.point[0], point[1] - anchor.point[1]];
+                dx.hypot(dy) < MOVED
+            };
+            let own = (self.anchors.iter()).position(|anchor| id.is_some() && anchor.id == id);
+            // Without a known track, someone at the same spot is the same person.
+            let known = own.or_else(|| self.anchors.iter().position(near));
+            match known.map(|index| &mut self.anchors[index]) {
+                Some(anchor) if near(anchor) => {
+                    anchor.id = id;
+                    anchor.seen_at = now;
+                }
+                Some(anchor) => {
+                    *anchor = Anchor {
+                        id,
+                        point,
+                        seen_at: now,
+                    };
+                    self.moved_at = Some(now);
+                }
+                None => {
+                    self.anchors.push(Anchor {
+                        id,
+                        point,
+                        seen_at: now,
+                    });
+                    self.moved_at = Some(now);
+                }
+            }
+        }
+        // A person without a track leaves an old anchor behind as they walk.
+        self.anchors
+            .retain(|anchor| now - anchor.seen_at < REMEMBERED);
     }
 
     /// The line on the card that says monitoring has stopped.
     pub(super) fn last_seen(&self, now: f64) -> String {
-        let Some(seen) = &self.0 else {
+        let Some(seen_at) = self.seen_at else {
             return "Nobody seen in this session.".into();
         };
-        let when = places::ago(now - seen.seen_at);
-        match &seen.place {
+        let when = places::ago(now - seen_at);
+        match &self.place {
             Some(place) => format!("Last seen: {place}, {when}"),
             None => format!("Last seen {when}"),
         }
     }
 }
 
-/// Current floor positions in project metres, one per person.
-fn people(feed: &Feed) -> Vec<[f64; 2]> {
+/// Current floor positions in project metres, one per person, with their
+/// track ID when the source gives one.
+fn people(feed: &Feed) -> Vec<(Option<u64>, [f64; 2])> {
     let available = feed.stats.positions_available();
-    let tracks = feed.trails.active.values().map(|trail| trail.latest);
+    let tracks = (feed.trails.active.iter()).map(|(&id, trail)| (Some(id), trail.latest));
     let mut points: Vec<_> = tracks.filter(|_| available).collect();
     for centre in feed.room.centroids(&feed.occupancy, available) {
         // A source may send a centroid and a track for the same person.
-        if !points.contains(&centre) {
-            points.push(centre);
+        if !points.iter().any(|(_, point)| *point == centre) {
+            points.push((None, centre));
         }
     }
     (points.into_iter())
-        .map(|point| feed.room.project_position(point))
+        .map(|(id, point)| (id, feed.room.project_position(point)))
         .collect()
 }
 
@@ -134,7 +171,7 @@ fn tiles(feed: &Feed, log: &AlertLog, last: &LastSeen, now: f64) -> Vec<Tile> {
     }];
     for (name, min, max) in &feed.overlay.zones {
         let inside = (people.iter())
-            .any(|[x, y]| *x >= min[0] && *x < max[0] && *y >= min[1] && *y < max[1]);
+            .any(|(_, [x, y])| *x >= min[0] && *x < max[0] && *y >= min[1] && *y < max[1]);
         let fall = (log.ordered().take(log.unacknowledged_high()))
             .any(|alarm| alarm.place.as_deref() == Some(name));
         let (value, tone) = if fall {
@@ -156,8 +193,8 @@ fn tiles(feed: &Feed, log: &AlertLog, last: &LastSeen, now: f64) -> Vec<Tile> {
     tiles.push(Tile {
         icon: Icon::Clock,
         name: "Last movement".into(),
-        value: match &last.0 {
-            Some(seen) => places::ago(now - seen.moved_at),
+        value: match last.moved_at {
+            Some(moved_at) => places::ago(now - moved_at),
             None => "None yet".into(),
         },
         tone: if live { Tone::Normal } else { Tone::Quiet },
@@ -302,4 +339,38 @@ fn details(ui: &mut Ui, cx: &Status, plan: &mut Plan) {
     super::panel_at(ui, theme, rect, "telemetry", |ui| {
         telemetry::show(ui, theme, feed, cx.log);
     });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn anyone_moving_counts_as_the_last_movement() {
+        let mut last = LastSeen::default();
+        let two = |x: f64| [(Some(1), [1.0, 1.0]), (Some(2), [x, 3.0])];
+        last.see(&two(3.0), 0.0);
+        assert_eq!(last.moved_at, Some(0.0));
+        last.see(&two(3.05), 5.0);
+        assert_eq!(last.moved_at, Some(0.0), "noise is not movement");
+        // The person with the higher track ID walks while the other keeps still.
+        last.see(&two(3.5), 10.0);
+        assert_eq!(last.moved_at, Some(10.0));
+        // One track ends. The person who stays did not move.
+        last.see(&two(3.5)[..1], 20.0);
+        assert_eq!(last.moved_at, Some(10.0));
+        // Found again at the same spot under a new track ID.
+        last.see(&[(Some(1), [1.0, 1.0]), (Some(7), [3.5, 3.0])], 30.0);
+        assert_eq!(last.moved_at, Some(10.0));
+    }
+
+    #[test]
+    fn people_without_tracks_are_matched_by_position() {
+        let mut last = LastSeen::default();
+        last.see(&[(None, [1.0, 1.0]), (None, [3.0, 3.0])], 0.0);
+        last.see(&[(None, [3.0, 3.0]), (None, [1.0, 1.0])], 5.0);
+        assert_eq!(last.moved_at, Some(0.0), "the order does not matter");
+        last.see(&[(None, [3.0, 3.0]), (None, [1.4, 1.0])], 6.0);
+        assert_eq!(last.moved_at, Some(6.0));
+    }
 }

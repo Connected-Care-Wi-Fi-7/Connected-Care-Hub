@@ -122,3 +122,34 @@ fn ground_truth_config_selects_simulator_mode_and_honours_the_frame_limit() {
     assert!(stdout.contains("simulator-verified"), "{stdout}");
     assert!(stdout.contains("unpaced replay"), "{stdout}");
 }
+
+#[test]
+fn multi_is_an_opt_in_diagnostic_and_leaves_the_baseline_unchanged() {
+    let dir = std::env::temp_dir().join(format!("cc-multi-{}", std::process::id()));
+    fs::create_dir_all(&dir).unwrap();
+    let config = demo_config_in(&dir);
+    for (args, expected) in [
+        (&["--multi", "--frames", "30"][..], 60),
+        (&["--frames", "30"][..], 30),
+    ] {
+        let output = Command::new(BIN).arg(&config).args(args).output().unwrap();
+        assert!(output.status.success(), "{output:?}");
+        let text = String::from_utf8_lossy(&output.stdout);
+        assert_eq!(text.contains("excluded from baseline"), expected == 60);
+        assert_eq!(
+            text.contains("Single-occupant accuracy baseline"),
+            expected == 30
+        );
+    }
+    fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn multi_rejects_fake_stages() {
+    let output = Command::new(BIN)
+        .args([EXAMPLE, "--multi"])
+        .output()
+        .unwrap();
+    assert!(!output.status.success());
+    assert!(String::from_utf8_lossy(&output.stderr).contains("--multi requires"));
+}

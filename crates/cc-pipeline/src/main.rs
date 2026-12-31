@@ -1,43 +1,52 @@
-//! Headless runner: `cc-pipeline <plugins.toml> [--frames N]`.
+//! Headless runner: `cc-pipeline <plugins.toml> [--frames N] [--multi]`.
 //!
 //! Runs with fake stages by default and supports scripted occupancy with simulated CSI.
 #![forbid(unsafe_code)]
 
-use std::path::PathBuf;
+mod cli;
 
-use anyhow::{Context, Result, bail};
+use cli::{Args, parse_args};
+
+use anyhow::{Context, Result};
 use cc_core::{AlertKind, Track};
+
 use cc_pipeline::{
     FakeAlertSink, FakeOptions, PipelineOptions, PipelineOutput, build_stages,
     load_pipeline_config, real_stage_source, spawn, spawn_ground_truth, spawn_real_stages,
 };
 use cc_sim::SimulatedSource;
 
-const USAGE: &str = "usage: cc-pipeline <plugins.toml> [--frames N]";
-
-fn parse_args(mut args: impl Iterator<Item = String>) -> Result<(PathBuf, Option<u64>)> {
-    let mut path = None;
-    let mut frames = None;
-    while let Some(arg) = args.next() {
-        if arg == "--frames" {
-            let value = args.next().context(USAGE)?;
-            frames = Some(
-                value
-                    .parse()
-                    .with_context(|| format!("invalid frame count {value:?}; {USAGE}"))?,
-            );
-        } else if path.is_none() {
-            path = Some(PathBuf::from(arg));
-        } else {
-            bail!("unexpected argument {arg:?}; {USAGE}");
+fn main() -> Result<()> {
+    let Args {
+        path,
+        frames,
+        multi,
+    } = parse_args(std::env::args().skip(1))?;
+    let (config, mut ground_truth) = load_pipeline_config(&path)?;
+    if multi {
+        let inputs = ground_truth
+            .as_mut()
+            .filter(|inputs| inputs.real_stages.is_some())
+            .context(
+                "--multi requires simulated CSI with real stages (config/demo.example.toml)",
+            )?;
+        if inputs.scene.occupants().len() < 2 {
+            inputs.scene_path = "two-occupants.toml".into();
+            inputs.scene =
+                cc_sim::Scene::from_toml(include_str!("../../cc-sim/scenes/two-occupants.toml"))?;
         }
     }
-    Ok((path.context(USAGE)?, frames))
-}
-
-fn main() -> Result<()> {
-    let (path, frames) = parse_args(std::env::args().skip(1))?;
-    let (config, ground_truth) = load_pipeline_config(&path)?;
+    if let Some(inputs) = &ground_truth
+        && inputs.real_stages.is_some()
+    {
+        match inputs.scene.occupants().len() {
+            0 => println!("Empty scene: no expected occupants"),
+            1 => println!("Single-occupant accuracy baseline"),
+            n => println!(
+                "Multi-occupant diagnostic ({n} occupants, excluded from baseline): at most one estimate per frame"
+            ),
+        }
+    }
     let mut fakes = FakeOptions::default();
     if let Some(frames) = frames {
         fakes.frame_count = frames;

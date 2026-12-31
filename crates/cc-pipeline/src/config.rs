@@ -78,6 +78,8 @@ pub struct RealStagesInputs {
 
 /// Scripted replay inputs resolved relative to the pipeline config file.
 pub struct GroundTruthInputs {
+    /// Scene file used for replay, resolved relative to the config.
+    pub scene_path: PathBuf,
     /// Validated simulator scene.
     pub scene: Scene,
     /// Validated mapped space.
@@ -172,7 +174,7 @@ pub fn load_pipeline_config(
     let scene_path = directory.join(settings.scene);
     let space_path = directory.join(settings.space);
     let scene = Scene::load(&scene_path).map_err(|source| PipelineConfigLoadError::Scene {
-        path: scene_path,
+        path: scene_path.clone(),
         source,
     })?;
     let space =
@@ -187,6 +189,7 @@ pub fn load_pipeline_config(
     Ok((
         plugins,
         Some(GroundTruthInputs {
+            scene_path,
             scene,
             space,
             frame_rate_hz: settings.frame_rate_hz,

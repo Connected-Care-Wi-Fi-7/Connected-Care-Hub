@@ -70,9 +70,27 @@ fn demo_config_runs_the_real_stages_and_reports_the_position_error() {
         "{stdout}"
     );
     assert!(
-        stdout.contains("position error to the nearest scripted occupant: mean"),
+        stdout.contains("Horizontal position error: mean"),
         "{stdout}"
     );
+    for label in [
+        "Single-occupant accuracy baseline",
+        "of 600 expected occupant observations",
+        "Coverage:",
+        "Loss:",
+        "Longest dropout after warm-up:",
+        "Within 1 m overall:",
+        "Mean signed error: X",
+        "median ",
+        "SD ",
+        "RMSE ",
+        "p95 ",
+        "max ",
+        "Within 1 m:",
+        "% of matched estimates",
+    ] {
+        assert!(stdout.contains(label), "missing {label} in {stdout}");
+    }
     assert!(stdout.contains("simulator-verified"), "{stdout}");
     assert!(stdout.contains("zone entry"), "{stdout}");
     let logged = fs::read_to_string(dir.join("alert_log.jsonl")).unwrap();
@@ -124,6 +142,30 @@ fn ground_truth_config_selects_simulator_mode_and_honours_the_frame_limit() {
 }
 
 #[test]
+fn warmup_only_run_reports_loss_without_inventing_position_errors() {
+    let dir = std::env::temp_dir().join(format!("cc-warmup-{}", std::process::id()));
+    fs::create_dir_all(&dir).unwrap();
+    let output = Command::new(BIN)
+        .arg(demo_config_in(&dir))
+        .args(["--frames", "2"])
+        .output()
+        .unwrap();
+    fs::remove_dir_all(dir).unwrap();
+    assert!(output.status.success(), "{output:?}");
+    let text = String::from_utf8_lossy(&output.stdout);
+    assert!(
+        text.contains("Coverage: 0.00% | Loss: 100.00% (including 2 warm-up misses)"),
+        "{text}"
+    );
+    assert!(
+        text.contains("Longest dropout after warm-up: 0.000 s"),
+        "{text}"
+    );
+    assert!(text.contains("Within 1 m overall: 0.00%"), "{text}");
+    assert!(!text.contains("Horizontal position error:"));
+}
+
+#[test]
 fn multi_is_an_opt_in_diagnostic_and_leaves_the_baseline_unchanged() {
     let dir = std::env::temp_dir().join(format!("cc-multi-{}", std::process::id()));
     fs::create_dir_all(&dir).unwrap();
@@ -135,6 +177,10 @@ fn multi_is_an_opt_in_diagnostic_and_leaves_the_baseline_unchanged() {
         let output = Command::new(BIN).arg(&config).args(args).output().unwrap();
         assert!(output.status.success(), "{output:?}");
         let text = String::from_utf8_lossy(&output.stdout);
+        assert!(
+            text.contains(&format!("of {expected} expected occupant observations")),
+            "{text}"
+        );
         assert_eq!(text.contains("excluded from baseline"), expected == 60);
         assert_eq!(
             text.contains("Single-occupant accuracy baseline"),

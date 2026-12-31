@@ -2,15 +2,18 @@
 use anyhow::{Context, Result, bail};
 use std::path::PathBuf;
 
-const USAGE: &str = "usage: cc-pipeline <plugins.toml> [--frames N] [--multi]";
+const USAGE: &str =
+    "usage: cc-pipeline <plugins.toml> [--frames N] [--multi] [--thresholds M,M,...]";
 
 pub(super) struct Args {
     pub(super) path: PathBuf,
     pub(super) frames: Option<u64>,
     pub(super) multi: bool,
+    pub(super) thresholds: Option<Vec<f64>>,
 }
 
 pub(super) fn parse_args(mut args: impl Iterator<Item = String>) -> Result<Args> {
+    let mut thresholds = None;
     let mut path = None;
     let mut frames = None;
     let mut multi = false;
@@ -18,6 +21,21 @@ pub(super) fn parse_args(mut args: impl Iterator<Item = String>) -> Result<Args>
         if arg == "--multi" {
             anyhow::ensure!(!multi, "duplicate --multi");
             multi = true;
+        } else if arg == "--thresholds" {
+            anyhow::ensure!(thresholds.is_none(), "duplicate --thresholds");
+            let mut limits = Vec::new();
+            for raw in args.next().context(USAGE)?.split(',') {
+                let limit: f64 = raw
+                    .trim()
+                    .parse()
+                    .context("expected comma-separated distances in metres")?;
+                anyhow::ensure!(
+                    limit.is_finite() && limit >= 0. && !limits.contains(&limit),
+                    "thresholds must be distinct, finite, non-negative distances in metres"
+                );
+                limits.push(limit);
+            }
+            thresholds = Some(limits);
         } else if arg == "--frames" {
             anyhow::ensure!(frames.is_none(), "duplicate --frames");
             let value = args.next().context(USAGE)?;
@@ -36,6 +54,7 @@ pub(super) fn parse_args(mut args: impl Iterator<Item = String>) -> Result<Args>
         path: path.context(USAGE)?,
         frames,
         multi,
+        thresholds,
     })
 }
 
@@ -48,6 +67,8 @@ mod tests {
         for args in [
             "file --multi --multi",
             "file --frames 1 --frames 2",
+            "file --thresholds 1 --thresholds 2",
+            "file --thresholds",
             "--unknown",
         ] {
             assert!(

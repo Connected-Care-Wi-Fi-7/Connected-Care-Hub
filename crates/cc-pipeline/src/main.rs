@@ -1,4 +1,4 @@
-//! Headless runner: `cc-pipeline <plugins.toml> [--frames N] [--multi]`.
+//! Headless runner: `cc-pipeline <plugins.toml> [--frames N] [--multi] [--thresholds M,M,...]`.
 //!
 //! Runs with fake stages by default and supports scripted occupancy with simulated CSI.
 #![forbid(unsafe_code)]
@@ -7,10 +7,11 @@ mod cli;
 mod evaluation;
 
 use cli::{Args, parse_args};
+use evaluation::Run;
 
-use anyhow::{Context, Result};
-use cc_core::{AlertKind, Track};
-
+use anyhow::{Context, Result, bail};
+use cc_core::AlertKind;
+use cc_pipeline::accuracy::{DEFAULT_THRESHOLDS, Evaluation, compare_frame};
 use cc_pipeline::{
     FakeAlertSink, FakeOptions, PipelineOptions, PipelineOutput, build_stages,
     load_pipeline_config, real_stage_source, spawn, spawn_ground_truth, spawn_real_stages,
@@ -22,6 +23,7 @@ fn main() -> Result<()> {
         path,
         frames,
         multi,
+        thresholds,
     } = parse_args(std::env::args().skip(1))?;
     let (config, mut ground_truth) = load_pipeline_config(&path)?;
     if multi {
@@ -55,8 +57,11 @@ fn main() -> Result<()> {
     let mut run = ground_truth
         .as_ref()
         .filter(|i| i.real_stages.is_some())
-        .map(|i| evaluation::Run::new(&path, i))
+        .map(|i| Run::new(&path, i))
         .transpose()?;
+    if run.is_none() && thresholds.is_some() {
+        bail!("accuracy options require simulated CSI with real stages (config/demo.example.toml)");
+    }
     let ((pipeline, outputs), verification) = match ground_truth {
         Some(mut inputs) => match inputs.real_stages.take() {
             Some(real) => {
@@ -88,20 +93,22 @@ fn main() -> Result<()> {
             "Stages are fakes: these figures are fake-verified, not hardware-verified.",
         ),
     };
-    let mut errors = Vec::new();
+    let mut evaluation = Evaluation::default();
     for output in outputs {
         if let PipelineOutput::Frame {
+            seq,
             tracks,
             diagnostics,
             ..
         } = &output
-            && let [track] = tracks.as_slice()
             && diagnostics.estimated
         {
             if let Some(run) = &mut run {
                 run.observe_height(diagnostics.height_source);
             }
-            errors.extend(position_error(track, &diagnostics.ground_truth));
+            let rows = compare_frame(&diagnostics.ground_truth, tracks);
+            let warmup = *seq < cc_dsp::Pipeline::REFLECTION_WARMUP_FRAMES as u64;
+            evaluation.record(&rows, warmup);
         }
         if let PipelineOutput::Alert(alert) = output {
             let kind = match alert.kind {
@@ -115,29 +122,10 @@ fn main() -> Result<()> {
     let report = pipeline.join()?;
     println!();
     println!("{report}");
-    if !errors.is_empty() {
-        errors.sort_by(f64::total_cmp);
-        let mean = errors.iter().sum::<f64>() / errors.len() as f64;
-        let p95 = errors[(errors.len() * 95 / 100).min(errors.len() - 1)];
-        println!(
-            "position error to the nearest scripted occupant: mean {mean:.3} m, p95 {p95:.3} m over {} of {} frames with an estimate",
-            errors.len(),
-            report.frames
-        );
-    }
     if let Some(run) = run {
-        run.print_settings();
+        let result = evaluation.finish(thresholds.as_deref().unwrap_or(DEFAULT_THRESHOLDS))?;
+        run.print(&result);
     }
     println!("{verification}");
     Ok(())
-}
-
-/// Floor distance from an estimated track to the nearest scripted occupant.
-fn position_error(track: &Track, scripted: &[Track]) -> Option<f64> {
-    scripted
-        .iter()
-        .map(|truth| {
-            (track.position.x - truth.position.x).hypot(track.position.y - truth.position.y)
-        })
-        .min_by(f64::total_cmp)
 }

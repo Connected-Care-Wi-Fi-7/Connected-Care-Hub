@@ -3,6 +3,8 @@ use anyhow::{Context, Result};
 use cc_pipeline::{GroundTruthInputs, HeightSource};
 use std::path::Path;
 
+mod terminal;
+
 pub(super) struct Run {
     scene: String,
     seed: u64,
@@ -45,25 +47,6 @@ impl Run {
         }
     }
 
-    pub(super) fn print_settings(&self) {
-        println!(
-            "Scene: {} | {} Hz | noise seed {} | route seeds (id:seed) {} | receiver {} | reflector {:.3} m",
-            self.scene,
-            self.hz,
-            self.seed,
-            if self.route_seeds.is_empty() {
-                "N/A".to_owned()
-            } else {
-                self.route_seeds()
-            },
-            self.receiver,
-            self.reflector
-        );
-        println!(
-            "3D error unavailable ({} height). Distances use XY only.",
-            self.height_source()
-        );
-    }
     fn height_source(&self) -> &'static str {
         match self.sources {
             [true, false] => "scripted",

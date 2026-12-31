@@ -545,33 +545,8 @@ fn blueprint(
     let floor = projection.floor;
     let scale = projection.scale;
     let edge = t.line.strong;
-    let blue = Stroke::new(1.25, edge.egui());
-    let wall = t.space(1.0).clamp(5.0, 10.0);
-    // A double outline and a shallow return on the lower edge give the
-    // configured perimeter depth, without implying extra rooms or furniture.
-    let rim = floor.expand(wall);
-    let base = rim.translate(vec2(0.0, wall * 0.72));
-    p.add(t.card_shadow().as_shape(base, 1.0));
-    p.rect(
-        base,
-        1.0,
-        t.surface.panel.mix(edge, 0.24).egui(),
-        blue,
-        StrokeKind::Middle,
-    );
-    p.rect(rim, 1.0, t.surface.panel.egui(), blue, StrokeKind::Middle);
     p.rect_filled(floor, 0.0, t.surface.canvas.egui());
     let inner = p.with_clip_rect(floor);
-    inner.rect_filled(
-        floor.with_max_y(floor.top() + wall * 0.7),
-        0.0,
-        edge.egui_alpha(22),
-    );
-    inner.rect_filled(
-        floor.with_max_x(floor.left() + wall * 0.6),
-        0.0,
-        edge.egui_alpha(15),
-    );
     let [w, d] = room.footprint().to_array();
     if grid {
         let hair = Stroke::new(1.0, t.line.subtle.egui());
@@ -583,31 +558,14 @@ fn blueprint(
             inner.hline(floor.x_range(), floor.bottom() - y * scale, hair);
         }
     }
-    p.rect_stroke(floor, 0.0, blue, StrokeKind::Middle);
-    for (a, b) in [
-        (rim.left_top(), floor.left_top()),
-        (rim.left_bottom(), floor.left_bottom()),
-        (rim.right_top(), floor.right_top()),
-        (rim.right_bottom(), floor.right_bottom()),
-    ] {
-        p.line_segment([a, b], Stroke::new(1.0, t.accent.soft.egui()));
-    }
+    // One line for the walls, so they do not distract from people and zones.
+    let wall = Stroke::new(1.5, edge.egui());
+    p.rect_stroke(floor, 0.0, wall, StrokeKind::Middle);
     if dimensions {
-        let shift = t.size.body * 1.55;
-        dimension(
-            p,
-            t,
-            rim.left_top() - vec2(0., shift),
-            rim.right_top() - vec2(0., shift),
-            w,
-        );
-        dimension(
-            p,
-            t,
-            rim.left_top() - vec2(shift, 0.),
-            rim.left_bottom() - vec2(shift, 0.),
-            d,
-        );
+        let shift = t.size.body * 2.0;
+        let (up, left) = (vec2(0.0, -shift), vec2(-shift, 0.0));
+        dimension(p, t, floor.left_top() + up, floor.right_top() + up, w);
+        dimension(p, t, floor.left_top() + left, floor.left_bottom() + left, d);
     }
 }
 
@@ -627,12 +585,18 @@ fn occupied_cells(p: &Painter, t: &Theme, projection: Projection, feed: &Feed) {
     }
 }
 
+/// The two short lines across the ends of a dimension line, at right angles
+/// to it.
+fn end_ticks(a: Pos2, b: Pos2) -> [[Pos2; 2]; 2] {
+    let across = (b - a).normalized().rot90() * 5.0;
+    [a, b].map(|end| [end - across, end + across])
+}
+
 fn dimension(p: &Painter, t: &Theme, a: Pos2, b: Pos2, length: f32) {
     let stroke = Stroke::new(1.0, t.accent.soft.egui());
-    let cap = vec2(3., -3.);
     p.line_segment([a, b], stroke);
-    for end in [a, b] {
-        p.line_segment([end - cap, end + cap], stroke);
+    for tick in end_ticks(a, b) {
+        p.line_segment(tick, stroke);
     }
     let text = p.layout_no_wrap(format!("{length} m"), t.mono(), t.text.muted.egui());
     let rect = Rect::from_center_size(a.lerp(b, 0.5), text.size());
@@ -715,6 +679,17 @@ mod tests {
         assert!((faster.zoom - pose.zoom).abs() < 1e-5);
         pose.advance(goal, 1. / 60., 0.0);
         assert_eq!(pose, goal);
+    }
+
+    #[test]
+    fn dimension_lines_end_at_right_angles() {
+        for end in [pos2(110., 20.), pos2(10., 120.)] {
+            let start = pos2(10., 20.);
+            for [from, to] in end_ticks(start, end) {
+                assert!((to - from).dot(end - start).abs() < 1e-3);
+                assert!((to - from).length() > 1.0);
+            }
+        }
     }
 
     #[test]

@@ -133,6 +133,19 @@ impl Fall {
     }
 }
 
+/// When a generated fall starts and when its drop ends, in milliseconds.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct FallTimes {
+    pub(crate) start_ms: u64,
+    pub(crate) landed_ms: u64,
+}
+
+/// A generated route: its keyframes and the falls in it.
+pub(crate) struct Generated {
+    pub(crate) keyframes: Vec<Keyframe>,
+    pub(crate) falls: Vec<FallTimes>,
+}
+
 fn default_fall_ms() -> u64 {
     250
 }
@@ -296,7 +309,7 @@ impl RouteConfig {
         id: u64,
         room: &Room,
         duration_ms: u64,
-    ) -> Result<Vec<Keyframe>, RouteError> {
+    ) -> Result<Generated, RouteError> {
         self.validate(room, duration_ms)
             .map_err(RouteError::Invalid)?;
         let falls = &self.falls;
@@ -445,7 +458,14 @@ impl RouteConfig {
             keyframes.push(keyframe(end_ms, walker.position));
             start_ms = end_ms;
         }
-        Ok(keyframes)
+        let falls = falls
+            .iter()
+            .map(|fall| FallTimes {
+                start_ms: fall.start_ms,
+                landed_ms: fall.landed_ms(),
+            })
+            .collect();
+        Ok(Generated { keyframes, falls })
     }
 }
 

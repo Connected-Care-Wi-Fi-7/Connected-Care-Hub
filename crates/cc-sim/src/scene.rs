@@ -3,7 +3,7 @@ use std::{collections::HashSet, fs, io, path::Path};
 use serde::Deserialize;
 use thiserror::Error;
 
-use crate::route::{Room, RouteConfig, RouteError};
+use crate::route::{Generated, Room, RouteConfig, RouteError};
 
 const NANOS_PER_MILLISECOND: u64 = 1_000_000;
 /// The longest scene that may contain a generated route, one hour.
@@ -15,6 +15,20 @@ pub struct Scene {
     duration_ms: u64,
     occupants: Vec<Occupant>,
     route_seed: Option<u64>,
+    falls: Vec<SceneFall>,
+}
+
+/// A fall generated in an occupant's route, as ground truth for tests.
+///
+/// Falls written as keyframes, as in `fall.toml`, are not listed.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct SceneFall {
+    /// Numeric ID of the occupant who falls.
+    pub occupant_id: u64,
+    /// Milliseconds since the scene start at which the drop begins.
+    pub start_ms: u64,
+    /// Milliseconds since the scene start at which the occupant lands.
+    pub landed_ms: u64,
 }
 
 /// The scene as written in TOML, before validation.
@@ -163,6 +177,7 @@ impl Scene {
         let mut ids = HashSet::new();
         let mut route_seed = None;
         let mut occupants = Vec::with_capacity(file.occupants.len());
+        let mut falls = Vec::new();
         for occupant in file.occupants {
             if !ids.insert(occupant.id) {
                 return Err(SceneLoadError::DuplicateOccupant(occupant.id));
@@ -184,7 +199,10 @@ impl Scene {
                             reason: "a scene with a route must last at most one hour",
                         });
                     }
-                    route
+                    let Generated {
+                        keyframes,
+                        falls: route_falls,
+                    } = route
                         .generate(occupant.id, room, file.duration_ms)
                         .map_err(|error| match error {
                             RouteError::Invalid(reason) => SceneLoadError::InvalidRoute {
@@ -195,7 +213,13 @@ impl Scene {
                                 id: occupant.id,
                                 time_ms,
                             },
-                        })?
+                        })?;
+                    falls.extend(route_falls.into_iter().map(|fall| SceneFall {
+                        occupant_id: occupant.id,
+                        start_ms: fall.start_ms,
+                        landed_ms: fall.landed_ms,
+                    }));
+                    keyframes
                 }
                 _ => return Err(SceneLoadError::InvalidMovement(occupant.id)),
             };
@@ -221,11 +245,18 @@ impl Scene {
                 keyframes,
             });
         }
+        falls.sort_by_key(|fall| (fall.start_ms, fall.occupant_id));
         Ok(Self {
             duration_ms: file.duration_ms,
             occupants,
             route_seed,
+            falls,
         })
+    }
+
+    /// Returns every fall generated in a route, ordered by start time.
+    pub fn falls(&self) -> &[SceneFall] {
+        &self.falls
     }
 
     /// Returns the seed the first generated route was built from, or `None`

@@ -587,7 +587,8 @@ impl Theme {
         )
     }
 
-    /// Saves the theme to `path`. This is the only file the viewer writes.
+    /// Saves the theme to `path`. Apart from the
+    /// view settings, this is the only file the viewer writes.
     ///
     /// # Errors
     ///
@@ -762,14 +763,28 @@ impl Theme {
             .collect()
     }
 
-    /// The Room map look (#113): dark blue colours and larger corners. Keeps
-    /// this theme's behaviour, and its text size and widths times `scale`.
-    pub fn room_map(&self, scale: f32) -> Self {
+    /// The Room map look (#113): larger corners, and dark blue colours
+    /// unless `light`, which shows this theme's own colours. Keeps this
+    /// theme's behaviour, and its text size and widths times `scale`.
+    pub fn dashboard(&self, light: bool, scale: f32) -> Self {
         let grow = |value: f32, range: &RangeInclusive<f32>| {
             // Whole points, so a resize does not build a font per pixel. A
             // token already at its limit stays there.
             (value * scale).round().min(range.end().max(value))
         };
+        let size = Size {
+            body: grow(self.size.body, &limits::BODY),
+            spacing: self.size.spacing,
+            radius: (self.size.radius * 1.5).min(*limits::RADIUS.end()),
+            left_panel_width: grow(self.size.left_panel_width, &limits::LEFT_PANEL),
+            right_panel_width: grow(self.size.right_panel_width, &limits::RIGHT_PANEL),
+        };
+        if light {
+            return Self {
+                size,
+                ..self.clone()
+            };
+        }
         let selection = Rgb::hex(0x7cc0ff);
         let muted = Rgb::hex(0xaabdd3);
         Self {
@@ -809,13 +824,7 @@ impl Theme {
                 ok: Rgb::hex(0x86dcae),
                 warning: Rgb::hex(0xf3c06a),
             },
-            size: Size {
-                body: grow(self.size.body, &limits::BODY),
-                spacing: self.size.spacing,
-                radius: (self.size.radius * 1.5).min(*limits::RADIUS.end()),
-                left_panel_width: grow(self.size.left_panel_width, &limits::LEFT_PANEL),
-                right_panel_width: grow(self.size.right_panel_width, &limits::RIGHT_PANEL),
-            },
+            size,
             behaviour: self.behaviour.clone(),
         }
     }
@@ -1153,7 +1162,7 @@ mod tests {
 
     #[test]
     fn default_palette_meets_wcag_contrast() {
-        for theme in [Theme::default(), Theme::default().room_map(1.0)] {
+        for theme in [Theme::default(), Theme::default().dashboard(false, 1.0)] {
             let failures: Vec<_> = theme
                 .contrast_checks()
                 .into_iter()
@@ -1165,16 +1174,21 @@ mod tests {
     }
 
     #[test]
-    fn room_map_keeps_the_users_sizes_and_behaviour() {
+    fn the_dashboard_keeps_the_users_sizes_and_behaviour() {
         let mut theme = Theme::default();
         theme.behaviour.reduced_motion = true;
         theme.size.body = 16.0;
-        let normal = theme.room_map(1.0);
+        let normal = theme.dashboard(false, 1.0);
         assert_eq!(normal.behaviour, theme.behaviour);
         assert_eq!(normal.size.body, 16.0);
         assert!(normal.egui_style().visuals.dark_mode);
+        let light = theme.dashboard(true, 1.0);
+        assert_eq!(
+            (&light.surface, &light.size),
+            (&theme.surface, &normal.size)
+        );
         assert!(!theme.egui_style().visuals.dark_mode);
-        let large = theme.room_map(1.35);
+        let large = theme.dashboard(false, 1.35);
         assert_eq!(large.size.body, *limits::BODY.end());
         assert!(large.validate().is_ok());
     }

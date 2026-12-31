@@ -33,7 +33,7 @@ impl RoomMap {
     pub(super) fn sync(&mut self, window: egui::Vec2, theme: &mut ResMut<Theme>) {
         // Larger text and panels on a large screen seen from afar.
         let scale = (window.x / 1280.0).min(window.y / 760.0);
-        let wanted = self.base_mut(theme).room_map(scale.clamp(1.0, 1.3));
+        let wanted = self.base_mut(theme).dashboard(false, scale.clamp(1.0, 1.3));
         if wanted != **theme {
             **theme = wanted;
         }

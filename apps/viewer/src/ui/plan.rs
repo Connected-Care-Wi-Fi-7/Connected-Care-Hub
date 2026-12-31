@@ -27,7 +27,7 @@ pub(super) struct Plan {
     displayed: CameraPose,
     zoom: f32,
     offset: egui::Vec2,
-    grid: bool,
+    pub(super) grid: bool,
     pub(super) cells: bool,
     pub(super) labels: bool,
     pub(super) trails: bool,

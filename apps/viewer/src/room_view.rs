@@ -17,7 +17,7 @@ use crate::{
     bridge::{BridgeStats, LatestDiagnostics, LatestOccupancy, LatestTracks},
     orbit::Orbit,
     pipeline_source::StageOverlay,
-    scene::{Room, TrackTrails},
+    scene::{Room, TrackTrails, grid_lines},
     theme::{Theme, track_colour},
 };
 
@@ -71,6 +71,8 @@ pub(crate) struct RoomView {
     pub(crate) cells: bool,
     /// Show movement trails (the plan's "Movement trails" layer).
     pub(crate) trails: bool,
+    /// Show floor grid lines (the plan's "Grid" layer).
+    pub(crate) grid: bool,
     /// Show scripted positions (the plan's "Scripted position" layer).
     pub(crate) scripted: bool,
     /// The camera position the panel has steered to, once it has one.
@@ -156,6 +158,7 @@ fn setup(
         cells: true,
         trails: true,
         scripted: true,
+        grid: true,
         orbit: None,
         texture: textures.add_image(EguiTextureHandle::Strong(image.clone())),
         floor: materials.add(matte(theme.surface.panel.bevy())),
@@ -275,6 +278,12 @@ fn outline(
     if !view.enabled {
         return;
     }
+    if view.grid {
+        let subtle = theme.line.subtle.bevy();
+        for (start, end) in floor_grid(&room, theme.behaviour.grid_every) {
+            gizmos.line(start, end, subtle);
+        }
+    }
     let size = room.footprint();
     let height = room.height();
     gizmos.cube(
@@ -282,6 +291,18 @@ fn outline(
             .with_scale(Vec3::new(size.x, height, size.y)),
         theme.line.strong.bevy(),
     );
+}
+
+/// The plan's grid lines across the floor, lifted below the trails so they do
+/// not flicker against it.
+fn floor_grid(room: &Room, every: u32) -> impl Iterator<Item = (Vec3, Vec3)> {
+    let [width, depth] = room.footprint().to_array();
+    let lift = Vec3::Y * 0.005;
+    let across = grid_lines(width, room.voxel_size, every)
+        .map(move |x| (Vec3::new(x, 0.0, 0.0), Vec3::new(x, 0.0, -depth)));
+    let along = grid_lines(depth, room.voxel_size, every)
+        .map(move |y| (Vec3::new(0.0, 0.0, -y), Vec3::new(width, 0.0, -y)));
+    across.chain(along).map(move |(a, b)| (a + lift, b + lift))
 }
 
 /// Access points and receivers at their mounting height. A real-stage
@@ -503,6 +524,26 @@ fn markings(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_floor_grid_matches_the_plan_and_stays_on_the_floor() {
+        let space =
+            cc_mapping::SpaceConfig::from_toml(include_str!("../../../config/space.example.toml"))
+                .unwrap();
+        let room = crate::scene::ScenePlugin::new(space).room_for_tests();
+        let [width, depth] = room.footprint().to_array();
+        let lines: Vec<_> = floor_grid(&room, 1).collect();
+        let expected = grid_lines(width, room.voxel_size, 1).count()
+            + grid_lines(depth, room.voxel_size, 1).count();
+        assert_eq!(lines.len(), expected);
+        for (a, b) in lines {
+            for point in [a, b] {
+                assert!(point.y > 0.0 && point.y < 0.01);
+                assert!((0.0..=width).contains(&point.x));
+                assert!((-depth..=0.0).contains(&point.z));
+            }
+        }
+    }
 
     #[test]
     fn the_held_person_pulses_but_stays_visible_and_steady_with_reduced_motion() {

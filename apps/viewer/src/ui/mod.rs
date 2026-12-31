@@ -448,6 +448,7 @@ fn dashboard(root: &mut egui::Ui, feed: &Feed, view: &mut ViewState, controls: &
                 view.cells = plan.cells;
                 view.trails = plan.trails;
                 view.scripted = plan.ghost;
+                view.grid = plan.grid;
                 view.orbit = plan.orbit;
             }
         });

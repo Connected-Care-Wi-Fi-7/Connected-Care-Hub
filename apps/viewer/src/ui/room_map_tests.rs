@@ -143,10 +143,10 @@ fn a_possible_fall_names_the_place_and_age_beside_the_room() {
 }
 
 #[test]
-fn acknowledge_works_by_mouse_and_keyboard() {
+fn mark_as_seen_works_by_mouse_and_keyboard() {
     let mut h = room_map(1280., 760.);
     h.fall();
-    h.click("Acknowledge");
+    h.click("Mark as seen");
     assert_eq!(h.log().unacknowledged_high(), 0);
     let key = |key, pressed| egui::Event::Key {
         key,
@@ -158,7 +158,7 @@ fn acknowledge_works_by_mouse_and_keyboard() {
     for _ in 0..40 {
         h.draw(vec![key(egui::Key::Tab, true), key(egui::Key::Tab, false)]);
         let labels = settle(&mut h);
-        let target = rect(&labels, "Acknowledge").center();
+        let target = rect(&labels, "Mark as seen").center();
         let focus = h.ctx.memory(|memory| memory.focused());
         let focused = focus.and_then(|id| h.ctx.read_response(id));
         if focused.is_some_and(|response| response.rect.contains(target)) {
@@ -222,6 +222,7 @@ fn a_lost_feed_says_it_is_not_monitoring_and_where_the_person_was() {
     let mut h = room_map(1280., 760.);
     let labels = settle(&mut h);
     assert!(has(&labels, "1 person") && has(&labels, "Occupied"));
+    assert!(has(&labels, "Just now") && !has(&labels, "just now"));
     assert!(!has(&labels, "Not monitoring"));
     h.app.world_mut().resource_mut::<BridgeStats>().connected = false;
     wait(&mut h, 120);
@@ -307,7 +308,7 @@ fn bulk_acknowledge_leaves_alerts_that_care_hides_open() {
         h.click_at(egui::pos2(1280. - 12. - 16., heading.1.center().y));
     };
     more(&mut h);
-    h.click("Acknowledge medium and low");
+    h.click("Mark all but falls as seen");
     let open: Vec<_> = (h.log().ordered())
         .filter(|alarm| !alarm.acknowledged)
         .map(Alarm::title)
@@ -316,7 +317,7 @@ fn bulk_acknowledge_leaves_alerts_that_care_hides_open() {
     // Engineering lists the condition, so there the same action covers it.
     h.click("Engineering");
     more(&mut h);
-    h.click("Acknowledge medium and low");
+    h.click("Mark all but falls as seen");
     assert_eq!(h.log().unacknowledged(), h.log().unacknowledged_high());
 }
 

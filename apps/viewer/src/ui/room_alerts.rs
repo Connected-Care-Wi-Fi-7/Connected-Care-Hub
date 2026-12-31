@@ -202,9 +202,9 @@ fn fall_card(
     if later.clicked() {
         action = Some(Action::Later(alarm.id()));
     }
-    let seen = widgets::button(theme, "Acknowledge", ButtonKind::Danger);
+    let seen = widgets::button(theme, "Mark as seen", ButtonKind::Danger);
     if (ui.put(right, seen))
-        .on_hover_text("Marks this alert as seen.")
+        .on_hover_text("Moves this alert to Earlier. It says nothing about the person.")
         .clicked()
     {
         action = Some(Action::Acknowledge(alarm.id()));
@@ -287,12 +287,12 @@ fn heading(ui: &mut Ui, cx: &Context, open: usize, routine: bool) -> bool {
     let menu = widgets::tool(ui, theme, more, Icon::More, "Alert actions");
     let mut acknowledge = false;
     egui::Popup::menu(&menu).show(|ui| {
-        let button = egui::Button::new("Acknowledge medium and low");
+        let button = egui::Button::new("Mark all but falls as seen");
         if ui.add_enabled(routine, button).clicked() {
             acknowledge = true;
             ui.close();
         }
-        ui.label(widgets::muted(theme, "Acknowledge each fall separately."));
+        ui.label(widgets::muted(theme, "Mark each fall as seen separately."));
     });
     acknowledge
 }
@@ -361,7 +361,7 @@ fn row(ui: &mut Ui, cx: &Context, rect: Rect, alarm: &Alarm, drawn: &mut Vec<u64
     let badge = Rect::from_center_size(centre, vec2(badge, badge));
     widgets::priority_icon(p, theme, alarm.priority(), badge);
     let wide = rect.width() > body * 19.0;
-    let width = if wide { body * 7.3 } else { theme.control() };
+    let width = if wide { body * 7.6 } else { theme.control() };
     let size = vec2(width, theme.control().min(rect.height()));
     let button = Rect::from_center_size(rect.right_center() - vec2(width * 0.5, 0.0), size);
     let text = Rect::from_min_max(
@@ -414,7 +414,7 @@ fn row(ui: &mut Ui, cx: &Context, rect: Rect, alarm: &Alarm, drawn: &mut Vec<u64
         return false;
     }
     if !wide {
-        return widgets::tool(&ui, theme, button, Icon::Check, "Acknowledge").clicked();
+        return widgets::tool(&ui, theme, button, Icon::Check, "Mark as seen").clicked();
     }
     ui.spacing_mut().button_padding.x = theme.space(0.5);
     let kind = if alarm.priority() == Priority::High {
@@ -422,6 +422,6 @@ fn row(ui: &mut Ui, cx: &Context, rect: Rect, alarm: &Alarm, drawn: &mut Vec<u64
     } else {
         ButtonKind::Soft
     };
-    ui.put(button, widgets::button(theme, "Acknowledge", kind))
+    ui.put(button, widgets::button(theme, "Mark as seen", kind))
         .clicked()
 }

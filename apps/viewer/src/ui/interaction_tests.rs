@@ -516,7 +516,7 @@ fn a_reflection_gap_holds_only_the_plan_marker_until_recovery_or_timeout() {
         h.app.update();
         h.draw(vec![])
             .into_iter()
-            .any(|(text, _)| text == "no reflection")
+            .any(|(text, _)| text == "No reflection")
     };
     assert!(!frame(&mut h, 0, false), "no position during warm-up");
     assert!(!frame(&mut h, 100, true));
@@ -574,7 +574,7 @@ fn estimated_feeds_show_the_position_error_and_reflection() {
     for expected in [
         "Position error",
         "0.03 m",
-        "Simulator-verified · height: scripted",
+        "Simulator-verified, scripted height",
         "Alert zone",
         "0.250",
         "4.50 m",

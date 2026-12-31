@@ -71,7 +71,7 @@ pub(super) fn show(
         let label = if plan.simple {
             "Last seen here"
         } else {
-            "no reflection"
+            "No reflection"
         };
         add(
             point.with_y(PERSON_HEIGHT),

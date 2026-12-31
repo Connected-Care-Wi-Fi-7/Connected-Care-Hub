@@ -254,10 +254,7 @@ pub(super) fn estimate(ui: &mut Ui, theme: &Theme, feed: &Feed) {
         theme.font(TypeStep::Body),
         theme.text.muted.egui(),
     );
-    ui.label(widgets::muted(
-        theme,
-        "Simulator-verified · height: scripted",
-    ));
+    ui.label(widgets::muted(theme, "Simulator-verified, scripted height"));
 }
 
 /// A section title without the separator above it.

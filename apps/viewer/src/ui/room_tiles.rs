@@ -198,7 +198,7 @@ fn tiles(feed: &Feed, log: &AlertLog, last: &LastSeen, now: f64) -> Vec<Tile> {
         icon: Icon::Clock,
         name: "Last movement".into(),
         value: match last.moved_at {
-            Some(moved_at) => places::ago(now - moved_at),
+            Some(moved_at) => places::sentence(places::ago(now - moved_at)),
             None => "None yet".into(),
         },
         tone: if live { Tone::Normal } else { Tone::Quiet },

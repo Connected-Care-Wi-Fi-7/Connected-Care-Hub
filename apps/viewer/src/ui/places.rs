@@ -42,16 +42,32 @@ pub(super) fn ago(seconds: f64) -> String {
     }
 }
 
-/// "Bed · 12 s ago", leaving out what is not known.
+/// Starts a line with a capital: "Just now".
+pub(super) fn sentence(text: String) -> String {
+    let mut letters = text.chars();
+    match letters.next() {
+        Some(first) => first.to_uppercase().chain(letters).collect(),
+        None => text,
+    }
+}
+
+/// "Bed · 12 s ago" or "Just now", leaving out what is not known.
 pub(super) fn where_and_when(alarm: &Alarm, now: f64) -> String {
     let when = alarm.received.map(|at| ago(now - at));
     let parts = [alarm.place.clone(), when];
-    parts.into_iter().flatten().collect::<Vec<_>>().join(" · ")
+    sentence(parts.into_iter().flatten().collect::<Vec<_>>().join(" · "))
 }
 
 #[cfg(test)]
 mod tests {
-    use super::ago;
+    use super::{ago, sentence};
+
+    #[test]
+    fn a_line_starts_with_a_capital() {
+        assert_eq!(sentence(ago(0.0)), "Just now");
+        assert_eq!(sentence("12 s ago".into()), "12 s ago");
+        assert_eq!(sentence(String::new()), "");
+    }
 
     #[test]
     fn ages_use_the_largest_whole_unit() {

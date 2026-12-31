@@ -26,14 +26,16 @@ pub enum AlertRulesError {
 /// A track inside a zone raises one alert on entry, not one per update. It
 /// raises another only after it leaves and comes back, or after it has gone
 /// unseen for longer than the stale timeout, because the tracker may have
-/// lost it.
+/// lost it. A track counts as seen whenever it is in the latest tracks, even
+/// if the tracker is holding it with the timestamp of an older measurement.
 ///
 /// Alert timestamps are the session time of the data that raised them.
 #[derive(Debug)]
 pub struct AlertRules {
     zones: Vec<Zone>,
     stale_after_ns: u64,
-    /// Track and zone pairs currently inside, with when the track was last seen.
+    /// Track and zone pairs currently inside, with the latest update time at
+    /// which the track was reported.
     inside: HashMap<(u64, u64), u64>,
     next_id: u64,
 }
@@ -81,9 +83,12 @@ impl AlertRules {
         for track in tracks {
             for zone in &self.zones {
                 let key = (track.id, zone.id());
+                // Inside, record the update time, not the track's own
+                // timestamp: a held track keeps an old timestamp but is
+                // still present.
                 if !zone.contains(&track.position) {
                     self.inside.remove(&key);
-                } else if self.inside.insert(key, track.timestamp).is_none() {
+                } else if self.inside.insert(key, now).is_none() {
                     alerts.push(Alert {
                         id: take_id(&mut self.next_id),
                         timestamp: track.timestamp,
@@ -180,6 +185,23 @@ mod tests {
             "a gap within the timeout is the same visit"
         );
         assert_eq!(rules.on_tracks(&[track(1, INSIDE, 3 * SECOND)]).len(), 1);
+    }
+
+    #[test]
+    fn a_held_track_in_a_zone_does_not_repeat_the_alert() {
+        // A tracker holding track 1 keeps reporting it with the timestamp of
+        // its last measurement, while track 2 keeps the clock moving past
+        // the stale timeout.
+        let mut rules = rules().with_stale_after_ns(SECOND);
+        assert_eq!(rules.on_tracks(&[track(1, INSIDE, 0)]).len(), 1);
+        for tick in 1..50 {
+            let fresh = track(2, OUTSIDE, tick * SECOND / 10);
+            let alerts = rules.on_tracks(&[track(1, INSIDE, 0), fresh]);
+            assert!(alerts.is_empty(), "tick {tick}: {alerts:?}");
+        }
+        // Once the tracker drops it, the usual timeout applies.
+        assert!(rules.on_tracks(&[track(2, OUTSIDE, 6 * SECOND)]).is_empty());
+        assert_eq!(rules.on_tracks(&[track(1, INSIDE, 8 * SECOND)]).len(), 1);
     }
 
     #[test]

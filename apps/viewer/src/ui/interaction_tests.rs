@@ -543,3 +543,34 @@ fn a_seed_typed_into_the_view_menu_restarts_the_walk_with_it() {
     assert_eq!(scenarios.seed_text, "4242");
     assert_eq!(scenarios.requested(), Some(random_walk));
 }
+
+#[test]
+fn the_view_menu_fits_the_smallest_window_and_scrolls_to_its_end() {
+    let mut h = Harness::new(640.0, 480.0);
+    let space = toml::from_str(include_str!("../../../../config/space.example.toml")).unwrap();
+    let scenario = crate::scenario::Scenario::Example(5);
+    h.app
+        .insert_resource(crate::scenario::Scenarios::for_tests(space, scenario));
+    h.state = bevy::ecs::system::SystemState::new(h.app.world_mut());
+    // Only the icon fits here, so there is no "View" label to click.
+    h.click_at(egui::pos2(608.0, 26.0));
+    let last = "Theme tuning (F12)";
+    let shows = |labels: &[(String, egui::Rect)], label: &str| {
+        (labels.iter()).any(|(text, at)| text == label && at.bottom() <= 480.0)
+    };
+    h.draw(vec![]);
+    let labels = h.draw(vec![]);
+    assert!(shows(&labels, "Light"), "{labels:?}");
+    assert!(!shows(&labels, last), "the menu is taller than the window");
+    h.draw(vec![egui::Event::PointerMoved(egui::pos2(540.0, 300.0))]);
+    for _ in 0..30 {
+        h.draw(vec![egui::Event::MouseWheel {
+            unit: egui::MouseWheelUnit::Point,
+            delta: egui::vec2(0.0, -60.0),
+            phase: egui::TouchPhase::Move,
+            modifiers: default(),
+        }]);
+    }
+    let labels = h.draw(vec![]);
+    assert!(shows(&labels, last), "{labels:?}");
+}

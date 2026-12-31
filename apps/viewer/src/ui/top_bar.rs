@@ -152,17 +152,28 @@ pub(super) fn view_menu(
         .gap(theme.space(1.0))
         .show(|ui| {
             ui.set_min_width(theme.size.body * 15.5);
-            if let Some(scenarios) = scenarios {
-                scenario_menu(ui, scenarios);
-                ui.separator();
-            }
             ui.label(egui::RichText::new("Appearance").strong());
-            ui.radio_value(light, false, "Dark");
-            ui.radio_value(light, true, "Light");
+            ui.horizontal(|ui| {
+                ui.radio_value(light, false, "Dark");
+                ui.radio_value(light, true, "Light");
+            });
             ui.separator();
-            ui.checkbox(&mut panels.tuning, "Theme tuning (F12)");
+            // The scenarios are taller than a small window.
+            let window = ui.ctx().viewport_rect().bottom();
+            let height = window - rect.bottom() - theme.size.body * 9.0;
+            egui::ScrollArea::vertical()
+                .max_height(height)
+                // A pop-up otherwise offers less height than the window has.
+                .min_scrolled_height(height)
+                .show(ui, |ui| {
+                    if let Some(scenarios) = scenarios {
+                        scenario_menu(ui, scenarios);
+                        ui.separator();
+                    }
+                    ui.checkbox(&mut panels.tuning, "Theme tuning (F12)");
+                });
         });
-    response.on_hover_text("Scenario and appearance");
+    response.on_hover_text("Appearance and scenario");
 }
 
 /// Replace or restart the feed without restarting the viewer.

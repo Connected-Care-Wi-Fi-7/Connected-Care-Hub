@@ -172,6 +172,21 @@ const OKABE_ITO: [Rgb; 7] = [
     Rgb::hex(0xcc79a7),
 ];
 
+/// Alert zone colours. No red, which means a fall, and none of the track
+/// colours, so a zone is not mistaken for a person.
+const ZONES_ON_LIGHT: [Rgb; 4] = [
+    Rgb::hex(0x00705c),
+    Rgb::hex(0x7a3fc4),
+    Rgb::hex(0x666600),
+    Rgb::hex(0xa3308a),
+];
+const ZONES_ON_DARK: [Rgb; 4] = [
+    Rgb::hex(0x5fd6b4),
+    Rgb::hex(0xc4a3ff),
+    Rgb::hex(0xc9d45c),
+    Rgb::hex(0xf0a3dd),
+];
+
 /// The colour of a track, by track ID. Several of these are light, so track
 /// markers always get a `text.primary` outline to reach 3:1 contrast.
 pub fn track_colour(track_id: u64) -> Rgb {
@@ -733,8 +748,16 @@ impl Theme {
                 GRAPHIC_CONTRAST,
             ),
         ];
+        let zones = (0..ZONES_ON_DARK.len()).flat_map(|index| {
+            let ink = self.zone_colour(index);
+            [
+                ("Zone name on floor", ink, s.canvas, TEXT_CONTRAST),
+                ("Zone key on tile", ink, s.panel, GRAPHIC_CONTRAST),
+            ]
+        });
         pairs
             .into_iter()
+            .chain(zones)
             .map(|(label, fg, bg, minimum)| ContrastCheck {
                 label,
                 ratio: contrast(fg, bg),
@@ -799,6 +822,21 @@ impl Theme {
             },
             behaviour: self.behaviour.clone(),
         }
+    }
+
+    fn dark(&self) -> bool {
+        self.surface.canvas.luminance() < 0.2
+    }
+
+    /// The colour of an alert zone, by its place in the config. The colours
+    /// repeat after the fourth zone, so a zone always has its name as well.
+    pub fn zone_colour(&self, index: usize) -> Rgb {
+        let colours = if self.dark() {
+            ZONES_ON_DARK
+        } else {
+            ZONES_ON_LIGHT
+        };
+        colours[index % colours.len()]
     }
 
     /// Text size of a type step, in points.
@@ -895,9 +933,8 @@ impl Theme {
     pub fn egui_style(&self) -> egui::Style {
         use egui::{Stroke, TextStyle, style::WidgetVisuals};
 
-        let dark = self.surface.canvas.luminance() < 0.2;
         let mut style = egui::Style {
-            visuals: if dark {
+            visuals: if self.dark() {
                 egui::Visuals::dark()
             } else {
                 egui::Visuals::light()

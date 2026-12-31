@@ -5,12 +5,15 @@ use std::path::Path;
 use cc_core::{CsiPoll, CsiSource};
 use cc_sim::{RadioLayout, Scene, SimulatedSource};
 
-const SCENES: [&str; 5] = [
+const SCENES: [&str; 8] = [
     "walk.toml",
     "viewer-walk.toml",
     "sit.toml",
     "fall.toml",
     "two-occupants.toml",
+    "random-walk.toml",
+    "walk-stop-walk.toml",
+    "one-still-one-walking.toml",
 ];
 
 fn demo_layout() -> RadioLayout {

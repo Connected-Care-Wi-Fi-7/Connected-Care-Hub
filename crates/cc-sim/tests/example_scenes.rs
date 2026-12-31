@@ -78,6 +78,60 @@ fn two_occupants_move_simultaneously_along_distinct_paths() {
     );
 }
 
+fn moves_between(scene: &Scene, id: u64, from_ms: u64, to_ms: u64) -> bool {
+    let at = |time_ms: u64| {
+        scene
+            .sample_at_ns(time_ms * 1_000_000)
+            .unwrap()
+            .find(|pose| pose.id == id)
+            .map(|pose| {
+                (
+                    pose.x_m.to_bits(),
+                    pose.y_m.to_bits(),
+                    pose.height_m.to_bits(),
+                )
+            })
+            .unwrap()
+    };
+    (from_ms..=to_ms)
+        .step_by(50)
+        .any(|time_ms| at(time_ms) != at(from_ms))
+}
+
+#[test]
+fn random_walk_keeps_moving() {
+    let scene = load_scene("random-walk.toml");
+    assert_eq!(scene.duration_ms(), 60_000);
+    for second in 1..60 {
+        let from = second * 1_000;
+        assert!(
+            moves_between(&scene, 1, from, from + 1_000),
+            "still at {second} s"
+        );
+    }
+}
+
+#[test]
+fn walk_stop_walk_stands_still_for_thirty_seconds() {
+    let scene = load_scene("walk-stop-walk.toml");
+    assert!(moves_between(&scene, 1, 1_000, 14_000));
+    assert!(!moves_between(&scene, 1, 15_000, 45_000));
+    assert!(moves_between(&scene, 1, 46_000, 60_000));
+}
+
+#[test]
+fn one_occupant_stays_still_while_the_other_walks() {
+    let scene = load_scene("one-still-one-walking.toml");
+    assert!(!moves_between(&scene, 1, 0, 60_000));
+    for second in 1..60 {
+        let from = second * 1_000;
+        assert!(
+            moves_between(&scene, 2, from, from + 1_000),
+            "still at {second} s"
+        );
+    }
+}
+
 #[derive(Debug, PartialEq, Eq)]
 struct FrameSnapshot {
     timestamp_ns: u64,
@@ -137,6 +191,9 @@ fn fixed_seed_reproduces_every_frame_for_all_example_scenes() {
         ("sit.toml", 90),
         ("fall.toml", 90),
         ("two-occupants.toml", 120),
+        ("random-walk.toml", 1800),
+        ("walk-stop-walk.toml", 1800),
+        ("one-still-one-walking.toml", 1800),
     ] {
         let mut first = SimulatedSource::new(load_scene(file), FRAME_RATE_HZ, SEED).unwrap();
         let mut second = SimulatedSource::new(load_scene(file), FRAME_RATE_HZ, SEED).unwrap();
@@ -146,4 +203,68 @@ fn fixed_seed_reproduces_every_frame_for_all_example_scenes() {
             assert_eq!(actual, expected, "{file}: stream mismatch at frame {index}");
         }
     }
+}
+
+fn scene_text(file: &str) -> String {
+    let path = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("scenes")
+        .join(file);
+    std::fs::read_to_string(path).unwrap()
+}
+
+fn positions(scene: &Scene) -> Vec<(f64, f64)> {
+    scene
+        .occupants()
+        .iter()
+        .flat_map(|o| &o.keyframes)
+        .map(|k| (k.x_m, k.y_m))
+        .collect()
+}
+
+#[test]
+fn route_seed_reports_the_file_seed_or_none() {
+    assert_eq!(load_scene("random-walk.toml").route_seed(), Some(1));
+    assert_eq!(
+        load_scene("one-still-one-walking.toml").route_seed(),
+        Some(3)
+    );
+    assert_eq!(load_scene("walk.toml").route_seed(), None);
+}
+
+#[test]
+fn a_replacement_route_seed_changes_the_walk_repeatably() {
+    let text = scene_text("random-walk.toml");
+    let file = Scene::from_toml(&text).unwrap();
+    let same = Scene::from_toml_with_route_seed(&text, 1).unwrap();
+    assert_eq!(positions(&same), positions(&file));
+
+    let other = Scene::from_toml_with_route_seed(&text, 12_345).unwrap();
+    assert_eq!(other.route_seed(), Some(12_345));
+    assert_ne!(positions(&other), positions(&file));
+    let again = Scene::from_toml_with_route_seed(&text, 12_345).unwrap();
+    assert_eq!(positions(&again), positions(&other));
+}
+
+#[test]
+fn a_replacement_route_seed_leaves_keyframe_occupants_alone() {
+    let text = scene_text("one-still-one-walking.toml");
+    let file = Scene::from_toml(&text).unwrap();
+    let other = Scene::from_toml_with_route_seed(&text, 99).unwrap();
+    assert_eq!(positions_of(&other, 1), positions_of(&file, 1));
+    assert_ne!(positions_of(&other, 2), positions_of(&file, 2));
+    let walk = scene_text("walk.toml");
+    let walk_file = Scene::from_toml(&walk).unwrap();
+    let walk_seeded = Scene::from_toml_with_route_seed(&walk, 99).unwrap();
+    assert_eq!(walk_seeded.route_seed(), None);
+    assert_eq!(positions(&walk_seeded), positions(&walk_file));
+}
+
+fn positions_of(scene: &Scene, id: u64) -> Vec<(f64, f64)> {
+    scene
+        .occupants()
+        .iter()
+        .filter(|o| o.id == id)
+        .flat_map(|o| &o.keyframes)
+        .map(|k| (k.x_m, k.y_m))
+        .collect()
 }

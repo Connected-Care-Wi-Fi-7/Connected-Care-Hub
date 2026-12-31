@@ -29,6 +29,9 @@ Use **View → Scenario** in the viewer. The example scenes run through the real
 | Fall | A possible-fall card in the alert rail, once. The card comes from the scripted height, not from CSI (see limits). |
 | Sit down | The estimate stops while the occupant is still (see limits). |
 | Two occupants | One estimate only (see limits). |
+| Random walk | A minute of generated walking; the estimate should follow the scripted ring around the room. |
+| Walk, stop, walk | The estimate disappears during the 30 s stop and comes back when the occupant walks again (see limits). |
+| One still, one walking | One estimate only, as with Two occupants (see limits). |
 
 In **Engineering** mode, telemetry adds the latest and mean time of each stage, the motion energy, and the latest reflection's path length and bearing.
 

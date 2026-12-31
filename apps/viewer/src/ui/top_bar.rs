@@ -254,7 +254,10 @@ fn view_menu(
             theme.text.primary.egui(),
         );
     }
+    // Stay open for clicks inside, so the seed box can take focus and the
+    // toggles can be flipped in turn. Entries that switch away close it.
     egui::Popup::menu(&response)
+        .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside)
         .gap(theme.space(1.0))
         .show(|ui| {
             ui.set_min_width(theme.size.body * 15.5);
@@ -301,6 +304,39 @@ fn scenario_menu(ui: &mut Ui, scenarios: &mut Scenarios) {
     if ui.button("Restart scenario").clicked() {
         scenarios.request(current);
         ui.close();
+    }
+    if scenarios.route_seed().is_some() {
+        seed_controls(ui, scenarios);
+    }
+}
+
+/// Show and change the route seed of a running example with a generated walk.
+fn seed_controls(ui: &mut Ui, scenarios: &mut Scenarios) {
+    ui.separator();
+    let valid = scenarios.seed_text.trim().parse::<u64>().is_ok();
+    ui.horizontal(|ui| {
+        ui.label("Seed");
+        let field = ui
+            .add(
+                egui::TextEdit::singleline(&mut scenarios.seed_text)
+                    .desired_width(90.0)
+                    .hint_text("0 or more"),
+            )
+            .on_hover_text("The route seed of this scene. Type another and press Enter.");
+        let entered = field.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
+        let apply = ui
+            .add_enabled(valid, egui::Button::new("Apply"))
+            .on_disabled_hover_text("Type a whole number from 0 to 18446744073709551615");
+        if entered || apply.clicked() {
+            scenarios.apply_seed_text();
+        }
+    });
+    if ui
+        .button("New seed")
+        .on_hover_text("Restart this scene with a new random walk")
+        .clicked()
+    {
+        scenarios.new_seed();
     }
 }
 

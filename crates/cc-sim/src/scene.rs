@@ -3,26 +3,46 @@ use std::{collections::HashSet, fs, io, path::Path};
 use serde::Deserialize;
 use thiserror::Error;
 
+use crate::route::{Room, RouteConfig, RouteError};
+
 const NANOS_PER_MILLISECOND: u64 = 1_000_000;
+/// The longest scene that may contain a generated route, one hour.
+const MAX_ROUTE_DURATION_MS: u64 = 3_600_000;
 
 /// A room scene whose duration and occupant paths have been validated.
 #[derive(Debug)]
-pub struct Scene(SceneFile);
+pub struct Scene {
+    duration_ms: u64,
+    occupants: Vec<Occupant>,
+    route_seed: Option<u64>,
+}
 
+/// The scene as written in TOML, before validation.
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct SceneFile {
     duration_ms: u64,
-    occupants: Vec<Occupant>,
+    room: Option<Room>,
+    occupants: Vec<OccupantFile>,
+}
+
+/// One occupant as written in TOML.
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct OccupantFile {
+    id: u64,
+    keyframes: Option<Vec<Keyframe>>,
+    route: Option<RouteConfig>,
 }
 
 /// One synthetic occupant and their path through the scene.
-#[derive(Debug, Deserialize)]
-#[serde(deny_unknown_fields)]
+#[derive(Debug)]
 pub struct Occupant {
     /// Numeric ID, unique within the scene.
     pub id: u64,
     /// Poses in increasing time order, including the scene start and end.
+    ///
+    /// A generated route is expanded into a keyframe every 50 ms.
     pub keyframes: Vec<Keyframe>,
 }
 
@@ -76,6 +96,28 @@ pub enum SceneLoadError {
     /// An occupant's keyframe has a non-finite coordinate or an invalid height.
     #[error("occupant {0} at {1} ms must have finite coordinates and a finite, positive height")]
     InvalidPose(u64, u64),
+    /// An occupant has both or neither of `keyframes` and `route`.
+    #[error("occupant {0} must have exactly one of keyframes or route")]
+    InvalidMovement(u64),
+    /// An occupant has a route but the scene has no `[room]` table.
+    #[error("occupant {0} has a route, so the scene needs a [room] table")]
+    MissingRoom(u64),
+    /// A route or the room it walks in has an invalid parameter.
+    #[error("occupant {id} has an invalid route: {reason}")]
+    InvalidRoute {
+        /// Numeric ID of the occupant.
+        id: u64,
+        /// The rule the route breaks.
+        reason: &'static str,
+    },
+    /// The route generator could not keep the occupant inside the room.
+    #[error("occupant {id}'s route could not stay inside the room after {time_ms} ms")]
+    RouteLeftRoom {
+        /// Numeric ID of the occupant.
+        id: u64,
+        /// Milliseconds since the start of the scene.
+        time_ms: u64,
+    },
 }
 
 impl Scene {
@@ -93,6 +135,22 @@ impl Scene {
     /// # Errors
     /// Returns an error for malformed TOML or an invalid scene.
     pub fn from_toml(contents: &str) -> Result<Self, SceneLoadError> {
+        Self::parse(contents, None)
+    }
+
+    /// Parses and validates a scene from TOML text, generating every route
+    /// from `seed` instead of the seed written in the file.
+    ///
+    /// Each route still mixes the seed with its occupant ID, so occupants keep
+    /// walking different routes. Keyframe occupants are unchanged.
+    ///
+    /// # Errors
+    /// Returns an error for malformed TOML or an invalid scene.
+    pub fn from_toml_with_route_seed(contents: &str, seed: u64) -> Result<Self, SceneLoadError> {
+        Self::parse(contents, Some(seed))
+    }
+
+    fn parse(contents: &str, seed: Option<u64>) -> Result<Self, SceneLoadError> {
         let file: SceneFile = toml::from_str(contents)?;
         if file.duration_ms == 0
             || file
@@ -103,11 +161,44 @@ impl Scene {
             return Err(SceneLoadError::InvalidDuration);
         }
         let mut ids = HashSet::new();
-        for occupant in &file.occupants {
+        let mut route_seed = None;
+        let mut occupants = Vec::with_capacity(file.occupants.len());
+        for occupant in file.occupants {
             if !ids.insert(occupant.id) {
                 return Err(SceneLoadError::DuplicateOccupant(occupant.id));
             }
-            let keyframes = &occupant.keyframes;
+            let keyframes = match (occupant.keyframes, occupant.route) {
+                (Some(keyframes), None) => keyframes,
+                (None, Some(mut route)) => {
+                    if let Some(seed) = seed {
+                        route.seed = seed;
+                    }
+                    route_seed = route_seed.or(Some(route.seed));
+                    let room = file
+                        .room
+                        .as_ref()
+                        .ok_or(SceneLoadError::MissingRoom(occupant.id))?;
+                    if file.duration_ms > MAX_ROUTE_DURATION_MS {
+                        return Err(SceneLoadError::InvalidRoute {
+                            id: occupant.id,
+                            reason: "a scene with a route must last at most one hour",
+                        });
+                    }
+                    route
+                        .generate(occupant.id, room, file.duration_ms)
+                        .map_err(|error| match error {
+                            RouteError::Invalid(reason) => SceneLoadError::InvalidRoute {
+                                id: occupant.id,
+                                reason,
+                            },
+                            RouteError::LeftRoom(time_ms) => SceneLoadError::RouteLeftRoom {
+                                id: occupant.id,
+                                time_ms,
+                            },
+                        })?
+                }
+                _ => return Err(SceneLoadError::InvalidMovement(occupant.id)),
+            };
             if keyframes.first().map(|frame| frame.time_ms) != Some(0)
                 || keyframes.last().map(|frame| frame.time_ms) != Some(file.duration_ms)
                 || keyframes
@@ -116,7 +207,7 @@ impl Scene {
             {
                 return Err(SceneLoadError::InvalidTimeline(occupant.id));
             }
-            for frame in keyframes {
+            for frame in &keyframes {
                 if !frame.x_m.is_finite()
                     || !frame.y_m.is_finite()
                     || !frame.height_m.is_finite()
@@ -125,13 +216,27 @@ impl Scene {
                     return Err(SceneLoadError::InvalidPose(occupant.id, frame.time_ms));
                 }
             }
+            occupants.push(Occupant {
+                id: occupant.id,
+                keyframes,
+            });
         }
-        Ok(Self(file))
+        Ok(Self {
+            duration_ms: file.duration_ms,
+            occupants,
+            route_seed,
+        })
+    }
+
+    /// Returns the seed the first generated route was built from, or `None`
+    /// when every occupant follows keyframes.
+    pub fn route_seed(&self) -> Option<u64> {
+        self.route_seed
     }
 
     /// Returns the scene duration in milliseconds.
     pub fn duration_ms(&self) -> u64 {
-        self.0.duration_ms
+        self.duration_ms
     }
 
     /// Returns the scene duration in nanoseconds.
@@ -141,7 +246,7 @@ impl Scene {
 
     /// Returns the occupants in file order. An empty slice describes an empty room.
     pub fn occupants(&self) -> &[Occupant] {
-        &self.0.occupants
+        &self.occupants
     }
 
     /// Samples all occupants in file order at a time in nanoseconds from scene start.

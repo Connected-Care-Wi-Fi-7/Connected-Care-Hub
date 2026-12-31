@@ -154,9 +154,9 @@ pub(super) fn show(
                 plan.select(selection);
             }
         }
-        // The 3D scene draws people and radios itself, but not scripted or held
-        // positions.
-        if matches!(lens, Lens::Plan(_)) || mark.style != MarkStyle::Normal {
+        // The 3D scene draws people, radios and scripted positions itself, but
+        // not held positions.
+        if matches!(lens, Lens::Plan(_)) || mark.style == MarkStyle::Held {
             marker(p, theme, mark, selected || hovered);
         } else if selected || hovered || mark.urgent {
             // The 3D scene draws the marker itself; ring it like the plan does.

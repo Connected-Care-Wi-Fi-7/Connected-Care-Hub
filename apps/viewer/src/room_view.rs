@@ -2,6 +2,8 @@
 //! the floor plan panel shows, so the view uses the central panel bounds as
 //! its viewport and menus and pop-ups still draw on top of it (ADR 0007).
 
+use std::f32::consts::FRAC_PI_2;
+
 use bevy::{
     camera::{RenderTarget, visibility::RenderLayers},
     core_pipeline::tonemapping::{DebandDither, Tonemapping},
@@ -11,7 +13,7 @@ use bevy::{
 use bevy_egui::{EguiTextureHandle, EguiUserTextures, egui};
 
 use crate::{
-    bridge::{BridgeStats, LatestOccupancy, LatestTracks},
+    bridge::{BridgeStats, LatestDiagnostics, LatestOccupancy, LatestTracks},
     orbit::Orbit,
     pipeline_source::StageOverlay,
     scene::{Room, TrackTrails},
@@ -26,6 +28,8 @@ const AP_RADIUS: f32 = 0.12;
 const RECEIVER_SIZE: f32 = 0.16;
 /// Person marker radius, in metres.
 const PERSON_RADIUS: f32 = 0.18;
+/// Outer radius of the floor ring at a scripted position, in metres.
+const SCRIPTED_RADIUS: f32 = 0.27;
 /// Radius of the stick from the floor up to a person's ball, in metres.
 const STICK_RADIUS: f32 = 0.035;
 /// Marker height for a person whose centroid height is unknown, in metres.
@@ -62,6 +66,8 @@ pub(crate) struct RoomView {
     pub(crate) cells: bool,
     /// Show movement trails (the plan's "Movement trails" layer).
     pub(crate) trails: bool,
+    /// Show scripted positions (the plan's "Scripted position" layer).
+    pub(crate) scripted: bool,
     /// The camera position the panel has steered to, once it has one.
     pub(crate) orbit: Option<Orbit>,
     /// The rendered room, for egui.
@@ -137,6 +143,7 @@ fn setup(
         size: UVec2::ONE,
         cells: true,
         trails: true,
+        scripted: true,
         orbit: None,
         texture: textures.add_image(EguiTextureHandle::Strong(image.clone())),
         floor: materials.add(matte(theme.surface.panel.bevy())),
@@ -381,10 +388,11 @@ fn people(
     }
 }
 
-/// Trails on the floor, and centroids that have no track ID yet.
+/// Trails and scripted positions on the floor, and centroids that have no
+/// track ID yet.
 fn markings(
     view: Res<RoomView>,
-    (trails, room): (Res<TrackTrails>, Res<Room>),
+    (trails, room, pipeline): (Res<TrackTrails>, Res<Room>, Res<LatestDiagnostics>),
     (occupancy, stats): (Res<LatestOccupancy>, Res<BridgeStats>),
     (theme, time): (Res<Theme>, Res<Time>),
     mut gizmos: Gizmos<RoomGizmos>,
@@ -401,6 +409,18 @@ fn markings(
         if view.trails {
             let path = trail.history.iter().copied().chain([floor]);
             gizmos.linestrip(path.map(|point| point + lift), colour);
+        }
+    }
+    if view.scripted && pipeline.estimated() {
+        // Two rings flat on the floor, like the plan's, so they keep their
+        // perspective as the camera turns.
+        let muted = theme.text.muted.bevy();
+        let flat = Quat::from_rotation_x(FRAC_PI_2);
+        for truth in &pipeline.frame.ground_truth {
+            let at = room.floor_position(truth.position.x, truth.position.y) + lift;
+            let ring = Isometry3d::new(at, flat);
+            gizmos.circle(ring, SCRIPTED_RADIUS, muted);
+            gizmos.circle(ring, SCRIPTED_RADIUS * 0.4, muted);
         }
     }
     let person = theme.marker.person.bevy();

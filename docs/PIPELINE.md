@@ -74,7 +74,7 @@ cargo run -p cc-pipeline -- config/demo.example.toml [--frames N]
 
 A `[real_stages]` table inside `[ground_truth]` replaces the scripted mapping with the real stages: `cc-dsp` on the simulated CSI, the `cc-mapping` `PlanarMapper`, the configured fall classifier and the `cc-alerts` rules. Its keys are `layout` (a `cc-sim` radio layout with one two-antenna receiver), `alerts` (the zones and retry policy), the optional `reflector_height_m` (default: the receiver's height), `alert_log` and `undelivered_log`. Paths resolve against the pipeline config. `spawn_real_stages` starts this pipeline. Alerts go to the alert log and, through a `RetryingSink`, to the given sink; alerts the sink never accepts go to the undelivered log.
 
-The estimated track has ID 1. Its z is the nearest scripted occupant's body height, because the planar mapper gives floor position only. The binary prints the mean and 95th-percentile floor distance to the scripted occupant. See [DEMO.md](DEMO.md) for the limits.
+Estimated positions get stable IDs from the `cc-mapping` tracker, which an optional `[real_stages.tracker]` table configures. See [TRACKING.md](TRACKING.md). Each estimate's z is the nearest scripted occupant's body height, because the planar mapper gives floor position only. The binary prints the mean and 95th-percentile floor distance to the scripted occupant. See [DEMO.md](DEMO.md) for the limits.
 
 ## Using the library
 

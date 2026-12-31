@@ -12,7 +12,7 @@ Connected Care Wi-Fi 7 is a UCL COMP0016 team project with Intel. It is a Rust a
 
 - `apps/viewer` (package `cc-viewer`): the Bevy app, split into plugins with a pipeline bridge fed by a fake source (see `docs/VIEWER.md`).
 - `crates/cc-core`: the shared data contracts, plug-in traits and plug-in config loader.
-- `crates/cc-mapping`: the room configuration and voxel grid.
+- `crates/cc-mapping`: the room configuration, voxel grid and tracker (see `docs/TRACKING.md`).
 - `crates/cc-pipeline`: the headless stage wiring, latency metrics and runner, with fake stages for now (see `docs/PIPELINE.md`).
 - `crates/cc-sim`: the scripted scene loader and synthetic CSI source (see `docs/SIMULATOR.md`).
 - `crates/cc-fall`: the temporary stub threshold fall classifier, to be replaced by the external collaborator's model (see `docs/FALL_CLASSIFIER.md`).

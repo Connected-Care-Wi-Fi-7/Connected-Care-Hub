@@ -54,7 +54,7 @@ Project coordinates are in metres with z up ([ADR 0002](adr/0002-shared-data-con
 
 A reactive window wakes for input and requests updates at approximately 60 Hz while focused and 30 Hz in the background. Track markers interpolate between measured positions without extrapolation. Long gaps, corrections and restarts reset the trail. Numeric positions, alarm timing and the session clock always use the source readings. Reduced motion disables interpolation and UI transitions and keeps urgent outlines steady.
 
-When the real stages lose a reflection, the plan shows the last measured position as a faded marker labelled “no reflection” for up to 2.1 seconds. This covers the [Doppler blind spot](DEMO.md#known-limits) in Long walk. The marker does not count as a live track or contribute to occupied cells, position error, fall detection or alerts.
+When the real stages lose a reflection, the tracker holds the track at its last measured position for up to 1 second ([TRACKING.md](TRACKING.md)). The plan shows a held track as a faded marker labelled “no reflection”: one whose timestamp is older than the frame. The marker does not contribute to occupied cells, the position error or the reflection ray.
 
 ## Design system
 

@@ -337,6 +337,7 @@ fn radios(
 }
 
 /// Rebuilds the occupied voxels when a new occupancy frame arrives.
+// TODO(#140): reuse voxel entities instead of respawning them every frame.
 fn voxels(
     mut commands: Commands,
     view: Res<RoomView>,

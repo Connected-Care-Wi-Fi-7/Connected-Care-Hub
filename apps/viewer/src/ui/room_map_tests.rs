@@ -304,8 +304,7 @@ fn bulk_acknowledge_leaves_alerts_that_care_hides_open() {
         let heading = (labels.iter())
             .find(|(label, _)| label.contains("open alert"))
             .unwrap_or_else(|| panic!("no heading: {labels:?}"));
-        let edge = 1280. - 12. - h.app.world().resource::<Theme>().inset();
-        h.click_at(egui::pos2(edge - 16., heading.1.center().y));
+        h.click_at(egui::pos2(1280. - 12. - 16., heading.1.center().y));
     };
     more(&mut h);
     h.click("Acknowledge medium and low");
@@ -336,4 +335,15 @@ fn a_zone_with_a_possible_fall_still_shows_who_is_there() {
         let labels = settle(&mut h);
         assert!(has(&labels, "Bed · Unknown"), "{labels:?}");
     }
+}
+
+#[test]
+fn the_open_alert_count_is_above_the_fall_it_includes() {
+    let mut h = room_map(1280., 760.);
+    h.fall();
+    let labels = settle(&mut h);
+    let count = rect(&labels, "4 open alerts");
+    let fall = fall_card(&labels);
+    let entry = rect(&labels, "Zone entry");
+    assert!(count.bottom() < fall.top() && fall.bottom() < entry.top());
 }

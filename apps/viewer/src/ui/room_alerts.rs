@@ -1,5 +1,5 @@
-//! The right column of the Room map design (#113): the newest possible fall as
-//! a card, then every other alert as one row. Like the alert rail, it reports
+//! The right column of the Room map design (#113): how many alerts are open,
+//! the newest possible fall as a card, then every other alert as one row. Like the alert rail, it reports
 //! the pipeline IDs whose titles it really drew.
 
 use bevy_egui::egui::{self, Align2, Rect, Sense, Stroke, StrokeKind, Ui, UiBuilder, pos2, vec2};
@@ -66,17 +66,28 @@ impl RoomAlerts {
             area.min.y = card.bottom() + gap;
             card
         };
+        let shown: Vec<_> = log.ordered().filter(|a| relevant(a, cx.mode)).collect();
+        let open = shown.iter().filter(|a| !a.acknowledged).count();
+        let routine = (shown.iter()).any(|a| !a.acknowledged && a.priority() != Priority::High);
+        // The count covers the fall card too, so it goes above both.
+        let head = below(theme.control());
+        if heading(
+            &mut ui.new_child(UiBuilder::new().max_rect(head)),
+            cx,
+            open,
+            routine,
+        ) {
+            action = Some(Action::AcknowledgeRoutine);
+        }
         let fall = log.popup();
         if let Some(alarm) = fall {
             let rect = below(fall_height(theme));
-            action = fall_card(ui, cx, rect, alarm, &mut drawn);
+            action = action.or(fall_card(ui, cx, rect, alarm, &mut drawn));
         }
         if let Some(seen) = &cx.lost {
             lost_card(ui, theme, below(lost_height(theme)), seen);
         }
         let hero = fall.map(Alarm::id);
-        let shown: Vec<_> = log.ordered().filter(|a| relevant(a, cx.mode)).collect();
-        let open = shown.iter().filter(|a| !a.acknowledged).count();
         let mut rows = Vec::with_capacity(shown.len() + 1);
         for (index, alarm) in shown.iter().enumerate() {
             if index == open {
@@ -92,8 +103,7 @@ impl RoomAlerts {
         if !busy {
             self.raised = log.raised();
         }
-        let routine = (shown.iter()).any(|a| !a.acknowledged && a.priority() != Priority::High);
-        if let Some(chosen) = list(ui, cx, area, (open, routine), &rows, jump, &mut drawn) {
+        if let Some(chosen) = list(ui, cx, area, &rows, jump, &mut drawn) {
             action = Some(chosen);
         }
         match action {
@@ -255,11 +265,42 @@ fn subtitle(cx: &Context, alarm: &Alarm) -> String {
     }
 }
 
+/// How many alerts are open, and the action for all of them. Returns whether
+/// the routine alerts were acknowledged.
+fn heading(ui: &mut Ui, cx: &Context, open: usize, routine: bool) -> bool {
+    let theme = cx.theme;
+    let head = ui.max_rect();
+    let h = theme.control();
+    let text = match open {
+        0 => "No open alerts".to_owned(),
+        1 => "1 open alert".to_owned(),
+        n => format!("{n} open alerts"),
+    };
+    widgets::line(
+        ui.painter(),
+        head.with_max_x(head.right() - h),
+        &text,
+        theme.strong(TypeStep::Section),
+        theme.text.primary.egui(),
+    );
+    let more = Rect::from_center_size(head.right_center() - vec2(h * 0.5, 0.0), vec2(h, h));
+    let menu = widgets::tool(ui, theme, more, Icon::More, "Alert actions");
+    let mut acknowledge = false;
+    egui::Popup::menu(&menu).show(|ui| {
+        let button = egui::Button::new("Acknowledge medium and low");
+        if ui.add_enabled(routine, button).clicked() {
+            acknowledge = true;
+            ui.close();
+        }
+        ui.label(widgets::muted(theme, "Acknowledge each fall separately."));
+    });
+    acknowledge
+}
+
 fn list(
     ui: &mut Ui,
     cx: &Context,
     area: Rect,
-    (open, routine): (usize, bool),
     rows: &[Row],
     jump: bool,
     drawn: &mut Vec<u64>,
@@ -268,30 +309,6 @@ fn list(
     let mut action = None;
     super::panel_at(ui, theme, area, "room-alerts", |ui| {
         ui.spacing_mut().item_spacing.y = theme.space(0.5);
-        let h = theme.control();
-        let (head, _) = ui.allocate_exact_size(vec2(ui.available_width(), h), Sense::hover());
-        let text = match open {
-            0 => "No open alerts".to_owned(),
-            1 => "1 open alert".to_owned(),
-            n => format!("{n} open alerts"),
-        };
-        widgets::line(
-            ui.painter(),
-            head.with_max_x(head.right() - h),
-            &text,
-            theme.strong(TypeStep::Section),
-            theme.text.primary.egui(),
-        );
-        let more = Rect::from_center_size(head.right_center() - vec2(h * 0.5, 0.0), vec2(h, h));
-        let menu = widgets::tool(ui, theme, more, Icon::More, "Alert actions");
-        egui::Popup::menu(&menu).show(|ui| {
-            let button = egui::Button::new("Acknowledge medium and low");
-            if ui.add_enabled(routine, button).clicked() {
-                action = Some(Action::AcknowledgeRoutine);
-                ui.close();
-            }
-            ui.label(widgets::muted(theme, "Acknowledge each fall separately."));
-        });
         if rows.is_empty() {
             ui.label(widgets::muted(theme, "New alerts appear here."));
             return;

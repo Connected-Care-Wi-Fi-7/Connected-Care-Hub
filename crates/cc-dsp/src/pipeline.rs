@@ -64,6 +64,9 @@ pub struct Pipeline {
 }
 
 impl Pipeline {
+    /// Prior captures required before the shortest reflection fit can run.
+    pub const REFLECTION_WARMUP_FRAMES: usize = 2;
+
     /// Starts one session for a CSI stream. Reuse it for successive captures.
     pub fn new(layout: &CsiLayout, config: SessionConfig) -> Result<Self, PipelineError> {
         Ok(Self {
@@ -84,7 +87,7 @@ impl Pipeline {
         antennas: crate::Antennas,
     ) -> Result<Self, PipelineError> {
         // the shortest fit needs two previous frames and the current one
-        if config.history_length < 2 {
+        if config.history_length < Self::REFLECTION_WARMUP_FRAMES {
             return Err(PipelineError::InvalidAntennas);
         }
 

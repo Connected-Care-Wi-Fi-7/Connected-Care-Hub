@@ -62,6 +62,9 @@ fn main() -> Result<()> {
     if run.is_none() && thresholds.is_some() {
         bail!("accuracy options require simulated CSI with real stages (config/demo.example.toml)");
     }
+    if let Some(real) = ground_truth.as_ref().and_then(|i| i.real_stages.as_ref()) {
+        evaluation::validate_outputs([&real.alert_log, &real.undelivered_log], None)?;
+    }
     let ((pipeline, outputs), verification) = match ground_truth {
         Some(mut inputs) => match inputs.real_stages.take() {
             Some(real) => {

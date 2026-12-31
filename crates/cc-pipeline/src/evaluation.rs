@@ -3,7 +3,9 @@ use anyhow::{Context, Result};
 use cc_pipeline::{GroundTruthInputs, HeightSource};
 use std::path::Path;
 
+mod output;
 mod terminal;
+pub(super) use output::validate as validate_outputs;
 
 pub(super) struct Run {
     scene: String,

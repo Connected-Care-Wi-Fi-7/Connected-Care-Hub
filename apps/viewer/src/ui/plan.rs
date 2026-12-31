@@ -39,8 +39,7 @@ pub(super) struct Plan {
     pub(super) zone_names: bool,
     /// Show people and places only: no radios, track numbers or test layers.
     pub(super) simple: bool,
-    /// Keep the whole room in view until someone moves the 3D camera.
-    pub(super) whole_room: bool,
+    /// The camera that shows the whole room, kept until someone moves it.
     fitted: Option<Orbit>,
     /// Show the 3D room view instead of the 2D plan. 2D is the default.
     pub(super) three_d: bool,
@@ -68,7 +67,6 @@ impl Default for Plan {
             zones: true,
             zone_names: true,
             simple: false,
-            whole_room: false,
             fitted: None,
             three_d: false,
             room_texture: None,
@@ -217,7 +215,7 @@ impl Plan {
         if followed.is_none() {
             self.selection = None;
         }
-        if self.whole_room && (self.orbit.is_none() || self.orbit == self.fitted) {
+        if self.orbit.is_none() || self.orbit == self.fitted {
             self.fitted = Some(Orbit::fit_whole(&feed.room, viewport.aspect_ratio()));
             self.orbit = self.fitted;
         }
@@ -442,17 +440,10 @@ impl Plan {
             widgets::segmented(ui, theme, switch, "plan-view", labels, &mut self.three_d);
         }
         let p = ui.painter();
-        let title = if self.whole_room {
-            "Room"
-        } else if rect.width() > theme.size.body * 21.0 {
-            "Floor plan"
-        } else {
-            "Plan"
-        };
         p.text(
             rect.left_top() + vec2(0.0, h * 0.5),
             Align2::LEFT_CENTER,
-            title,
+            "Room",
             theme.strong(TypeStep::Section),
             theme.text.primary.egui(),
         );

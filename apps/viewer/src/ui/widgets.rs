@@ -22,7 +22,6 @@ pub(super) enum Tone {
 pub(super) enum ButtonKind {
     Primary,
     Soft,
-    Outline,
     Danger,
     DangerOutline,
 }
@@ -126,11 +125,6 @@ pub(super) fn button(theme: &Theme, text: &str, kind: ButtonKind) -> egui::Butto
     let (fill, fg, border) = match kind {
         ButtonKind::Primary => (theme.accent.selection, theme.text.on_accent, None),
         ButtonKind::Soft => (theme.accent.tint, theme.accent.selection, None),
-        ButtonKind::Outline => (
-            theme.surface.panel,
-            theme.accent.selection,
-            Some(theme.accent.soft),
-        ),
         ButtonKind::Danger => (theme.alarm.high, theme.text.on_accent, None),
         ButtonKind::DangerOutline => (
             theme.surface.panel,

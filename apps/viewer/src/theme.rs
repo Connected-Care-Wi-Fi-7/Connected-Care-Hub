@@ -44,7 +44,7 @@ pub mod limits {
     pub const RADIUS: RangeInclusive<f32> = 0.0..=16.0;
     /// Left information panel width in points.
     pub const LEFT_PANEL: RangeInclusive<f32> = 200.0..=420.0;
-    /// Right alert rail width in points.
+    /// Width of the alerts on the right, in points.
     pub const RIGHT_PANEL: RangeInclusive<f32> = 240.0..=480.0;
     /// High alarm flash rate in hertz. WCAG 2.2 (2.3.1) allows at most 3.
     pub const FLASH_HZ: RangeInclusive<f32> = 0.5..=3.0;
@@ -362,7 +362,7 @@ pub struct Size {
     pub radius: f32,
     /// Width of the left information panel.
     pub left_panel_width: f32,
-    /// Width of the right alert rail.
+    /// Width of the alerts on the right.
     pub right_panel_width: f32,
 }
 
@@ -444,10 +444,6 @@ pub enum TypeStep {
     Section,
     /// Panel titles.
     Panel,
-    /// Card titles.
-    Card,
-    /// Page titles and the care-alert pop-up.
-    Page,
 }
 
 /// One contrast requirement and how the theme meets it.
@@ -846,8 +842,6 @@ impl Theme {
             TypeStep::Body => 1.0,
             TypeStep::Section => 16.0 / 14.0,
             TypeStep::Panel => 20.0 / 14.0,
-            TypeStep::Card => 24.0 / 14.0,
-            TypeStep::Page => 28.0 / 14.0,
         };
         (self.size.body * ratio).round()
     }
@@ -916,16 +910,6 @@ impl Theme {
             blur: 24,
             spread: 0,
             color: self.surface.shadow.egui_alpha(20),
-        }
-    }
-
-    /// Red shadow reserved for high-priority alerts (Figma: 0 4 12, 15 % opacity).
-    pub fn danger_shadow(&self) -> egui::Shadow {
-        egui::Shadow {
-            offset: [0, 4],
-            blur: 12,
-            spread: 0,
-            color: self.alarm.high.egui_alpha(38),
         }
     }
 
@@ -1322,13 +1306,8 @@ mod tests {
             TypeStep::Body,
             TypeStep::Section,
             TypeStep::Panel,
-            TypeStep::Card,
-            TypeStep::Page,
         ];
-        assert_eq!(
-            steps.map(|s| theme.text_size(s)),
-            [13.0, 14.0, 16.0, 20.0, 24.0, 28.0]
-        );
+        assert_eq!(steps.map(|s| theme.text_size(s)), [13.0, 14.0, 16.0, 20.0]);
         theme.size.body = 16.0;
         assert_eq!(theme.text_size(TypeStep::Panel), 23.0);
     }

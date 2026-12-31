@@ -1,10 +1,9 @@
-//! Persistent mode, connection, session clock and direct access to open alerts.
+//! Parts of the header: mode, connection, session clock and the View menu.
 
-use bevy_egui::egui::{self, Align2, Frame, Rect, Sense, Stroke, StrokeKind, Ui, pos2, vec2};
+use bevy_egui::egui::{self, Align2, Rect, Sense, Stroke, StrokeKind, Ui, pos2, vec2};
 
-use super::{Design, PanelId, PanelVisibility, ViewMode, icons::Icon, widgets};
+use super::{PanelVisibility, ViewMode, icons::Icon, widgets};
 use crate::{
-    alert_log::AlertLog,
     bridge::{BridgeStats, ReplayStatus},
     scenario::{DOES_NOT_FIT, Scenarios},
     theme::{Theme, TypeStep},
@@ -15,113 +14,6 @@ pub(super) struct Status<'a> {
     pub(super) feed_name: &'a str,
     pub(super) session_ns: Option<u64>,
     pub(super) theme_message: Option<&'a str>,
-    pub(super) alarms: &'a AlertLog,
-}
-
-/// Returns true when the caregiver requests the open-alert list.
-pub(super) fn show(
-    root: &mut Ui,
-    theme: &Theme,
-    status: &Status,
-    mode: &mut ViewMode,
-    panels: &mut PanelVisibility,
-    scenarios: Option<&mut Scenarios>,
-) -> bool {
-    let w = root.available_width();
-    let body = theme.size.body;
-    let h = theme.control();
-    let gap = theme.space(2.0).clamp(10.0, (w / 58.0).clamp(10.0, 20.0));
-    let pad = theme.inset().min(w / 48.0);
-    let bar = (h + gap * 1.75).round();
-    let view_w = if w < body * 52.0 { h } else { body * 6.1 };
-    let open = status.alarms.unacknowledged();
-    let alert_width = body * (3.25 + (open.to_string().len() as f32) * 0.66);
-    let tabs_width = body * 15.0;
-    let brand = root.painter().layout_no_wrap(
-        "Connected Care".into(),
-        theme.strong(TypeStep::Panel),
-        theme.text.primary.egui(),
-    );
-    // Omit the wordmark before giving up vertical room for the status.
-    // Reserve enough space for a disconnect or an extra digit on the clock.
-    let remaining = w - 2.0 * pad - h - tabs_width - view_w - alert_width - gap * 3.75;
-    let name_width = root
-        .painter()
-        .layout_no_wrap(
-            status.feed_name.into(),
-            theme.strong(TypeStep::Meta),
-            theme.text.primary.egui(),
-        )
-        .size()
-        .x;
-    let needed = name_width.max(body * 6.8)
-        + body * 5.4
-        + theme.space(1.5).clamp(8.0, 16.0) * 5.5
-        + if status.theme_message.is_some() {
-            body * 9.5
-        } else {
-            0.0
-        };
-    let compact = remaining < needed;
-    let wordmark = brand.size().x + gap * 2.0 < remaining - if compact { 0.0 } else { needed };
-    let height = if compact { bar + h.round() } else { bar };
-    egui::Panel::top("top-bar")
-        .exact_size(height)
-        .resizable(false)
-        .show_separator_line(false)
-        .frame(Frame::NONE.fill(theme.surface.panel.egui()))
-        .show(root, |ui| {
-            let r = ui.max_rect();
-            let p = ui.painter();
-            let y = r.top() + bar * 0.5;
-            let right = r.right() - pad;
-            let left = r.left() + pad;
-            p.hline(
-                r.x_range(),
-                r.bottom() - 0.5,
-                Stroke::new(1.0, theme.line.subtle.egui()),
-            );
-            let button = |x: f32, width: f32| {
-                Rect::from_center_size(pos2(x + width * 0.5, y), vec2(width, h))
-            };
-            let view = button(right - view_w, view_w);
-            view_menu(ui, theme, view, panels, scenarios, w);
-            let alerts = button(view.left() - gap * 0.75 - alert_width, alert_width);
-            let jump = alert_button(ui, theme, alerts, status.alarms);
-            if jump {
-                panels.set(PanelId::Alerts, true);
-            }
-
-            let brand_icon = button(left, h);
-            logo(p, theme, brand_icon);
-            let mut tab_x = brand_icon.right() + gap;
-            if wordmark {
-                p.galley(
-                    pos2(tab_x, y - brand.size().y * 0.5),
-                    brand.clone(),
-                    theme.text.primary.egui(),
-                );
-                tab_x += brand.size().x + gap * 2.0;
-            }
-            let tabs = button(tab_x, tabs_width).expand2(vec2(0.0, 2.0));
-            mode_tabs(ui, theme, tabs, mode, panels);
-            let status_rect = if compact {
-                Rect::from_min_max(
-                    pos2(left, r.top() + bar - gap * 0.4),
-                    pos2(right, r.bottom() - gap * 0.4),
-                )
-            } else {
-                Rect::from_min_max(
-                    pos2(tabs.right() + gap, r.top()),
-                    pos2(alerts.left() - gap, r.bottom()),
-                )
-            };
-            if feed_status(ui, theme, status_rect, status) {
-                panels.set(PanelId::Tuning, true);
-            }
-            jump
-        })
-        .inner
 }
 
 pub(super) fn logo(p: &egui::Painter, theme: &Theme, rect: Rect) {
@@ -131,13 +23,7 @@ pub(super) fn logo(p: &egui::Painter, theme: &Theme, rect: Rect) {
     Icon::Pulse.paint(p, rect.center(), rect.height() * 0.7, ink);
 }
 
-pub(super) fn mode_tabs(
-    ui: &mut Ui,
-    theme: &Theme,
-    rect: Rect,
-    mode: &mut ViewMode,
-    panels: &mut PanelVisibility,
-) {
+pub(super) fn mode_tabs(ui: &mut Ui, theme: &Theme, rect: Rect, mode: &mut ViewMode) {
     let mut engineer = *mode == ViewMode::Engineering;
     let labels = ["Care", "Engineering"];
     if widgets::segmented(ui, theme, rect, "mode", labels, &mut engineer) {
@@ -146,7 +32,6 @@ pub(super) fn mode_tabs(
         } else {
             ViewMode::Care
         };
-        panels.set(PanelId::Telemetry, engineer);
     }
 }
 
@@ -228,7 +113,6 @@ pub(super) fn view_menu(
     rect: Rect,
     panels: &mut PanelVisibility,
     scenarios: Option<&mut Scenarios>,
-    width: f32,
 ) {
     let response = ui
         .interact(rect, ui.id().with("view"), Sense::click())
@@ -271,35 +155,9 @@ pub(super) fn view_menu(
                 scenario_menu(ui, scenarios);
                 ui.separator();
             }
-            ui.label(egui::RichText::new("Design").strong());
-            for design in Design::ALL {
-                if ui.radio(design == panels.design, design.label()).clicked() {
-                    panels.design = design;
-                    ui.close();
-                }
-            }
-            ui.separator();
-            // Room map places its own columns, so only the window applies.
-            let current = panels.design == Design::Current;
-            for panel in PanelId::ALL
-                .into_iter()
-                .filter(|panel| current || *panel == PanelId::Tuning)
-            {
-                let mut checked = panels.visible(panel, width, theme);
-                if ui.checkbox(&mut checked, panel.title()).changed() {
-                    panels.set(panel, checked);
-                }
-            }
-            if !current {
-                return;
-            }
-            ui.separator();
-            if ui.button("Reset layout").clicked() {
-                panels.restore();
-                ui.close();
-            }
+            ui.checkbox(&mut panels.tuning, "Theme tuning (F12)");
         });
-    response.on_hover_text("View panels and theme settings");
+    response.on_hover_text("Scenario and theme settings");
 }
 
 /// Replace or restart the feed without restarting the viewer.
@@ -360,43 +218,4 @@ fn seed_controls(ui: &mut Ui, scenarios: &mut Scenarios) {
     {
         scenarios.new_seed();
     }
-}
-
-fn alert_button(ui: &Ui, theme: &Theme, rect: Rect, alarms: &AlertLog) -> bool {
-    let falls = alarms.unacknowledged_high();
-    let open = alarms.unacknowledged();
-    let help = if falls > 0 {
-        format!("{open} open alerts, including {falls} possible falls")
-    } else {
-        format!("Show open alerts ({open})")
-    };
-    let response = ui
-        .interact(rect, ui.id().with("alert-button"), Sense::click())
-        .on_hover_cursor(egui::CursorIcon::PointingHand);
-    let hover = widgets::feedback(ui, theme, &response, &help);
-    let (ink, fill) = if falls > 0 {
-        (theme.text.on_accent, theme.alarm.high)
-    } else {
-        (theme.accent.selection, theme.accent.tint)
-    };
-    let p = ui.painter();
-    p.rect_filled(
-        rect,
-        theme.radius(),
-        fill.mix(theme.text.primary, hover * 0.055).egui(),
-    );
-    Icon::Bell.paint(
-        p,
-        rect.left_center() + vec2(theme.size.body * 1.4, 0.0),
-        theme.size.body + 5.0,
-        ink.egui(),
-    );
-    p.text(
-        rect.right_center() - vec2(theme.size.body * 0.9, 0.0),
-        Align2::RIGHT_CENTER,
-        open.to_string(),
-        theme.strong(TypeStep::Body),
-        ink.egui(),
-    );
-    response.on_hover_text(help).clicked()
 }

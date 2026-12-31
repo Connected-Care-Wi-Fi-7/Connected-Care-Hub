@@ -26,7 +26,6 @@ fn fall_card(labels: &Labels) -> egui::Rect {
 fn room_map(width: f32, height: f32) -> Harness {
     let mut h = Harness::new(width, height);
     let world = h.app.world_mut();
-    world.resource_mut::<PanelVisibility>().design = Design::RoomMap;
     world.insert_resource(StageOverlay {
         zones: vec![
             ("Doorway".into(), [0.0, 0.0], [1.0, 1.5]),
@@ -70,45 +69,15 @@ fn settle(h: &mut Harness) -> Labels {
 }
 
 #[test]
-fn the_view_menu_switches_design_and_keeps_alerts_theme_and_selection() {
-    let mut h = Harness::new(1280., 760.);
-    h.fall();
-    h.app.world_mut().resource_mut::<AlertLog>().acknowledge(77);
-    h.click("AP 1");
-    let before = h.app.world().resource::<Theme>().clone();
-    h.click("View");
-    h.click("Room map");
-    let labels = settle(&mut h);
-    assert!(has(&labels, "3 open alerts"), "{labels:?}");
-    assert!(h.controls.plan.three_d, "Room map starts in 3D");
-    assert_ne!(*h.app.world().resource::<Theme>(), before);
-    h.click("View");
-    h.click("Current");
-    settle(&mut h);
-    assert_eq!(*h.app.world().resource::<Theme>(), before);
-    assert!(!h.controls.plan.three_d);
-    assert_eq!(h.log().entries().len(), 4);
-    assert_eq!(h.log().unacknowledged(), 3);
-}
-
-#[test]
-fn a_track_stays_selected_across_designs() {
+fn care_lets_go_of_a_radio_that_only_engineering_shows() {
     let mut h = room_map(1280., 760.);
-    let frame = h.app.world().resource::<LatestOccupancy>().0.clone();
-    h.controls.plan.selection = None;
-    settle(&mut h);
-    h.app.world_mut().resource_mut::<LatestOccupancy>().0 = frame;
-    // Radios belong to Engineering, so Care lets go of one.
-    h.controls.plan.selection = Some(plan::Selection::AccessPoint(0));
-    settle(&mut h);
-    assert_eq!(h.controls.plan.selection, None);
     h.click("Engineering");
     h.click("AP 1");
     let selected = Some(plan::Selection::AccessPoint(0));
     assert_eq!(h.controls.plan.selection, selected);
-    h.app.world_mut().resource_mut::<PanelVisibility>().design = Design::Current;
+    h.click("Care");
     settle(&mut h);
-    assert_eq!(h.controls.plan.selection, selected);
+    assert_eq!(h.controls.plan.selection, None);
 }
 
 #[test]
@@ -267,19 +236,15 @@ fn small_windows_keep_tiles_alerts_and_details_reachable_without_unaligned_panel
 #[test]
 fn tuning_edits_the_users_theme_and_not_the_room_map_colours() {
     let mut h = room_map(1280., 760.);
-    h.app
-        .world_mut()
-        .resource_mut::<PanelVisibility>()
-        .set(PanelId::Tuning, true);
+    h.app.world_mut().resource_mut::<PanelVisibility>().tuning = true;
     h.click("Reduce motion");
     settle(&mut h);
     let shown = h.app.world().resource::<Theme>().clone();
     assert!(shown.behaviour.reduced_motion);
-    h.app.world_mut().resource_mut::<PanelVisibility>().design = Design::Current;
-    settle(&mut h);
-    let theme = h.app.world().resource::<Theme>();
-    assert!(theme.behaviour.reduced_motion);
-    assert_eq!(theme.surface, Theme::default().surface);
+    let users = h.controls.room.base_mut(&shown);
+    assert!(users.behaviour.reduced_motion);
+    assert_eq!(users.surface, Theme::default().surface);
+    assert_ne!(users.surface, shown.surface);
 }
 
 #[test]

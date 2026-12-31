@@ -188,6 +188,7 @@ impl AlertLog {
     }
 
     /// Chronological log, newest event first.
+    #[cfg(test)]
     pub fn entries(&self) -> &VecDeque<Alarm> {
         &self.entries
     }
@@ -197,7 +198,8 @@ impl AlertLog {
         self.raised
     }
 
-    /// Number still requiring attention.
+    /// Number still requiring attention, including entries Care hides.
+    #[cfg(test)]
     pub fn unacknowledged(&self) -> usize {
         self.order().open
     }
@@ -205,11 +207,6 @@ impl AlertLog {
     /// Number of open possible falls.
     pub fn unacknowledged_high(&self) -> usize {
         self.order().falls
-    }
-
-    /// Whether there are any entries eligible for bulk acknowledgement.
-    pub fn has_unacknowledged_routine(&self) -> bool {
-        self.unacknowledged() > self.unacknowledged_high()
     }
 
     /// Only the named event can be acknowledged, even if the list moved.

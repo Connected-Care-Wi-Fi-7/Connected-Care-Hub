@@ -76,7 +76,7 @@ pub(super) fn show(
             if own_colours {
                 ui.label(widgets::muted(
                     style,
-                    "Room map uses its own colours. Colour changes apply to the Current design.",
+                    "The dashboard uses its own dark colours, so colour changes do not show.",
                 ));
             }
             CollapsingHeader::new("Colours").show(ui, |ui| {
@@ -111,12 +111,12 @@ pub(super) fn show(
                     );
                     ui.add(
                         Slider::new(&mut size.left_panel_width, limits::LEFT_PANEL)
-                            .text("Information width")
+                            .text("Tiles width")
                             .suffix(" pt"),
                     );
                     ui.add(
                         Slider::new(&mut size.right_panel_width, limits::RIGHT_PANEL)
-                            .text("Alert rail width")
+                            .text("Alerts width")
                             .suffix(" pt"),
                     );
                 });

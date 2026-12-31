@@ -1,5 +1,5 @@
 //! The right column of the Room map design (#113): how many alerts are open,
-//! the newest possible fall as a card, then every other alert as one row. Like the alert rail, it reports
+//! the newest possible fall as a card, then every other alert as one row. It reports
 //! the pipeline IDs whose titles it really drew.
 
 use bevy_egui::egui::{self, Align2, Rect, Sense, Stroke, StrokeKind, Ui, UiBuilder, pos2, vec2};

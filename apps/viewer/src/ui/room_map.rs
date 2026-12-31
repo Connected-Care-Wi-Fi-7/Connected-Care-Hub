@@ -1,4 +1,4 @@
-//! The Room map design (#113): the room in the centre, status tiles on the left
+//! The dashboard layout, Room map (#113): the room in the centre, status tiles on the left
 //! and alerts on the right, on dark blue. Nothing is drawn over the room, so a
 //! possible fall never hides the person.
 
@@ -6,8 +6,7 @@ use bevy::prelude::ResMut;
 use bevy_egui::egui::{self, Rect, Stroke, Ui, UiBuilder, pos2, vec2};
 
 use super::{
-    Controls, Design, Feed, PanelId, PanelVisibility, ViewMode, ViewState, draw_plan,
-    plan::Plan,
+    Controls, Feed, PanelVisibility, ViewMode, ViewState, draw_plan,
     room_alerts::{Context, RoomAlerts},
     room_tiles::{self, LastSeen, Status},
     top_bar, widgets,
@@ -17,76 +16,36 @@ use crate::{
     theme::{Theme, TypeStep},
 };
 
-/// What the design remembers between frames.
+/// What the dashboard remembers between frames.
+#[derive(Default)]
 pub(super) struct RoomMap {
-    design: Design,
-    /// The user's own theme, kept while the Room map colours are applied.
+    /// The user's own theme. The one on screen is made from it.
     base: Option<Theme>,
-    /// The 2D or 3D choice of the design that is not shown. Room map starts
-    /// in 3D and Current in 2D, and each keeps its own.
-    other_three_d: bool,
     /// On a small window, Engineering swaps the room for the details.
     details: bool,
     last: LastSeen,
     alerts: RoomAlerts,
 }
 
-impl Default for RoomMap {
-    fn default() -> Self {
-        Self {
-            design: Design::Current,
-            base: None,
-            other_three_d: true,
-            details: false,
-            last: LastSeen::default(),
-            alerts: RoomAlerts::default(),
-        }
-    }
-}
-
 impl RoomMap {
-    /// Applies the chosen design's colours and sizes, and puts the user's
-    /// theme back on return. Writes the theme only when it changes.
-    pub(super) fn sync(
-        &mut self,
-        design: Design,
-        window: egui::Vec2,
-        theme: &mut ResMut<Theme>,
-        plan: &mut Plan,
-    ) {
-        if design != self.design {
-            self.design = design;
-            std::mem::swap(&mut plan.three_d, &mut self.other_three_d);
-            plan.whole_room = design == Design::RoomMap;
-            // The room has a different shape on screen, so fit it again.
-            plan.orbit = None;
-        }
-        let wanted = match design {
-            Design::Current => {
-                plan.simple = false;
-                plan.zone_names = true;
-                self.base.take()
-            }
-            Design::RoomMap => {
-                let base = self.base.get_or_insert_with(|| (**theme).clone());
-                // Larger text and panels on a large screen seen from afar.
-                let scale = (window.x / 1280.0).min(window.y / 760.0);
-                Some(base.room_map(scale.clamp(1.0, 1.3)))
-            }
-        };
-        if let Some(wanted) = wanted
-            && wanted != **theme
-        {
+    /// Applies the colours and sizes to the user's theme. Writes the theme
+    /// only when it changes.
+    pub(super) fn sync(&mut self, window: egui::Vec2, theme: &mut ResMut<Theme>) {
+        // Larger text and panels on a large screen seen from afar.
+        let scale = (window.x / 1280.0).min(window.y / 760.0);
+        let wanted = self.base_mut(theme).room_map(scale.clamp(1.0, 1.3));
+        if wanted != **theme {
             **theme = wanted;
         }
     }
 
     /// The theme the tuning window edits and saves: always the user's own.
-    pub(super) fn base_mut(&mut self) -> Option<&mut Theme> {
-        self.base.as_mut()
+    /// `loaded` is the theme from the file, on the first call.
+    pub(super) fn base_mut(&mut self, loaded: &Theme) -> &mut Theme {
+        self.base.get_or_insert_with(|| loaded.clone())
     }
 
-    /// Keeps track of the person in every design, so switching loses nothing.
+    /// Remembers where people are and when they move.
     pub(super) fn observe(&mut self, feed: &Feed, now: f64) {
         self.last.observe(feed, now);
     }
@@ -96,7 +55,7 @@ fn compact(width: f32, theme: &Theme) -> bool {
     width < theme.size.body * 64.0
 }
 
-/// Draws the design and returns the pipeline IDs whose titles were visible.
+/// Draws the dashboard and returns the pipeline IDs whose titles were visible.
 pub(super) fn show(
     root: &mut Ui,
     feed: &Feed,
@@ -111,7 +70,6 @@ pub(super) fn show(
         feed_name: feed.name.0,
         session_ns: feed.session_ns(),
         theme_message: view.file.message.as_deref(),
-        alarms: &view.log,
     };
     header(
         root,
@@ -251,16 +209,16 @@ fn header(
                 x = name.right() + gap * 2.0;
             }
             let tabs = at(x, body * 15.0);
-            top_bar::mode_tabs(ui, theme, tabs, mode, panels);
+            top_bar::mode_tabs(ui, theme, tabs, mode);
             let menu = if width < body * 52.0 { h } else { body * 6.1 };
             let menu = at(r.right() - gap - menu, menu);
-            top_bar::view_menu(ui, theme, menu, panels, scenarios, width);
+            top_bar::view_menu(ui, theme, menu, panels, scenarios);
             let state = Rect::from_min_max(
                 pos2(tabs.right() + gap, r.top()),
                 pos2(menu.left() - gap, r.bottom()),
             );
             if top_bar::feed_status(ui, theme, state, status) {
-                panels.set(PanelId::Tuning, true);
+                panels.tuning = true;
             }
         });
 }

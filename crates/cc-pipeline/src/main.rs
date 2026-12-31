@@ -1,4 +1,4 @@
-//! Headless runner: `cc-pipeline <plugins.toml> [--frames N] [--multi] [--thresholds M,M,...]`.
+//! Headless runner: `cc-pipeline <plugins.toml> [--frames N] [--multi] [--thresholds M,M,...] [--csv DIR]`.
 //!
 //! Runs with fake stages by default and supports scripted occupancy with simulated CSI.
 #![forbid(unsafe_code)]
@@ -7,7 +7,7 @@ mod cli;
 mod evaluation;
 
 use cli::{Args, parse_args};
-use evaluation::Run;
+use evaluation::{Export, Run};
 
 use anyhow::{Context, Result, bail};
 use cc_core::AlertKind;
@@ -24,6 +24,7 @@ fn main() -> Result<()> {
         frames,
         multi,
         thresholds,
+        csv,
     } = parse_args(std::env::args().skip(1))?;
     let (config, mut ground_truth) = load_pipeline_config(&path)?;
     if multi {
@@ -59,12 +60,13 @@ fn main() -> Result<()> {
         .filter(|i| i.real_stages.is_some())
         .map(|i| Run::new(&path, i))
         .transpose()?;
-    if run.is_none() && thresholds.is_some() {
+    if run.is_none() && (csv.is_some() || thresholds.is_some()) {
         bail!("accuracy options require simulated CSI with real stages (config/demo.example.toml)");
     }
     if let Some(real) = ground_truth.as_ref().and_then(|i| i.real_stages.as_ref()) {
-        evaluation::validate_outputs([&real.alert_log, &real.undelivered_log], None)?;
+        evaluation::validate_outputs([&real.alert_log, &real.undelivered_log], csv.as_deref())?;
     }
+    let mut export = csv.as_deref().map(Export::create).transpose()?;
     let ((pipeline, outputs), verification) = match ground_truth {
         Some(mut inputs) => match inputs.real_stages.take() {
             Some(real) => {
@@ -112,6 +114,9 @@ fn main() -> Result<()> {
             let rows = compare_frame(&diagnostics.ground_truth, tracks);
             let warmup = *seq < cc_dsp::Pipeline::REFLECTION_WARMUP_FRAMES as u64;
             evaluation.record(&rows, warmup);
+            if let Some(writer) = &mut export {
+                writer.record(*seq, warmup, diagnostics.height_source, &rows)?;
+            }
         }
         if let PipelineOutput::Alert(alert) = output {
             let kind = match alert.kind {
@@ -128,6 +133,9 @@ fn main() -> Result<()> {
     if let Some(run) = run {
         let result = evaluation.finish(thresholds.as_deref().unwrap_or(DEFAULT_THRESHOLDS))?;
         run.print(&result);
+        if let Some(writer) = export {
+            writer.finish(&run, report.frames, &result)?;
+        }
     }
     println!("{verification}");
     Ok(())

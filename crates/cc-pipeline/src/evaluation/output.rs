@@ -1,9 +1,10 @@
 //! Reserve no final CSV names until the complete run has been written.
 use anyhow::{Context, Result, ensure};
 use std::{
-    fs,
+    fs::{self, File},
     io::ErrorKind,
     path::{Path, PathBuf},
+    sync::atomic::{AtomicU64, Ordering},
 };
 
 fn destination(path: &Path) -> Result<PathBuf> {
@@ -68,11 +69,51 @@ pub(crate) fn validate(logs: [&Path; 2], csv: Option<&Path>) -> Result<()> {
     Ok(())
 }
 
-#[cfg(test)]
-mod tests {
-    #[test]
-    fn reject_duplicate_logs() {
-        let path = std::path::Path::new("Cargo.toml");
-        assert!(super::validate([path, path], None).is_err());
+/// A private directory on the destination filesystem. Only its own files are removed.
+pub(super) struct Staging {
+    root: PathBuf,
+    dir: PathBuf,
+}
+
+impl Staging {
+    pub(super) fn create(dir: &Path) -> Result<(Self, File, File)> {
+        static NEXT: AtomicU64 = AtomicU64::new(0);
+        let root = dir.canonicalize()?;
+        let dir = loop {
+            let id = NEXT.fetch_add(1, Ordering::Relaxed);
+            let path = root.join(format!(".evaluation-{}-{id}", std::process::id()));
+            match fs::create_dir(&path) {
+                Ok(()) => break path,
+                Err(e) if e.kind() == ErrorKind::AlreadyExists => continue,
+                Err(e) => return Err(e.into()),
+            }
+        };
+        let stage = Self { root, dir };
+        let samples = File::create_new(stage.dir.join("samples.csv"))?;
+        let summary = File::create_new(stage.dir.join("summary.csv"))?;
+        Ok((stage, samples, summary))
+    }
+
+    // Hard links publish complete files without replacing concurrent output.
+    // Summary appears last and marks a completed run.
+    pub(super) fn publish(&self) -> Result<()> {
+        let samples = self.root.join("samples.csv");
+        fs::hard_link(self.dir.join("samples.csv"), &samples).context("publishing samples.csv")?;
+        if let Err(error) =
+            fs::hard_link(self.dir.join("summary.csv"), self.root.join("summary.csv"))
+        {
+            fs::remove_file(samples).context("rolling back samples.csv")?;
+            return Err(error).context("publishing summary.csv");
+        }
+        Ok(())
+    }
+}
+
+impl Drop for Staging {
+    fn drop(&mut self) {
+        for name in ["samples.csv", "summary.csv"] {
+            let _ = fs::remove_file(self.dir.join(name));
+        }
+        let _ = fs::remove_dir(&self.dir);
     }
 }

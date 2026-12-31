@@ -3,17 +3,19 @@ use anyhow::{Context, Result, bail};
 use std::path::PathBuf;
 
 const USAGE: &str =
-    "usage: cc-pipeline <plugins.toml> [--frames N] [--multi] [--thresholds M,M,...]";
+    "usage: cc-pipeline <plugins.toml> [--frames N] [--multi] [--thresholds M,M,...] [--csv DIR]";
 
 pub(super) struct Args {
     pub(super) path: PathBuf,
     pub(super) frames: Option<u64>,
     pub(super) multi: bool,
     pub(super) thresholds: Option<Vec<f64>>,
+    pub(super) csv: Option<PathBuf>,
 }
 
 pub(super) fn parse_args(mut args: impl Iterator<Item = String>) -> Result<Args> {
     let mut thresholds = None;
+    let mut csv = None;
     let mut path = None;
     let mut frames = None;
     let mut multi = false;
@@ -36,6 +38,13 @@ pub(super) fn parse_args(mut args: impl Iterator<Item = String>) -> Result<Args>
                 limits.push(limit);
             }
             thresholds = Some(limits);
+        } else if arg == "--csv" {
+            anyhow::ensure!(csv.is_none(), "duplicate --csv");
+            csv = Some(PathBuf::from(
+                args.next()
+                    .filter(|v| !v.starts_with("--"))
+                    .context(USAGE)?,
+            ));
         } else if arg == "--frames" {
             anyhow::ensure!(frames.is_none(), "duplicate --frames");
             let value = args.next().context(USAGE)?;
@@ -55,6 +64,7 @@ pub(super) fn parse_args(mut args: impl Iterator<Item = String>) -> Result<Args>
         frames,
         multi,
         thresholds,
+        csv,
     })
 }
 
@@ -68,6 +78,8 @@ mod tests {
             "file --multi --multi",
             "file --frames 1 --frames 2",
             "file --thresholds 1 --thresholds 2",
+            "file --csv a --csv b",
+            "file --csv --multi",
             "file --thresholds",
             "--unknown",
         ] {

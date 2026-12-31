@@ -3,7 +3,9 @@ use anyhow::{Context, Result};
 use cc_pipeline::{GroundTruthInputs, HeightSource};
 use std::path::Path;
 
+mod csv;
 mod output;
+pub(super) use csv::Export;
 mod terminal;
 pub(super) use output::validate as validate_outputs;
 
@@ -65,6 +67,10 @@ impl Run {
             .collect::<Vec<_>>()
             .join(";")
     }
+}
+
+fn optional(value: Option<impl ToString>) -> String {
+    value.map(|v| v.to_string()).unwrap_or_default()
 }
 
 #[cfg(test)]

@@ -268,3 +268,21 @@ fn positions_of(scene: &Scene, id: u64) -> Vec<(f64, f64)> {
         .map(|k| (k.x_m, k.y_m))
         .collect()
 }
+
+#[test]
+fn records_every_effective_route_seed() {
+    let text = format!(
+        "{}\n[[occupants]]\nid=2\n[occupants.route]\nseed=17\nstart=[2.0,1.0]",
+        include_str!("../scenes/random-walk.toml")
+    );
+    assert_eq!(
+        Scene::from_toml(&text).unwrap().route_seeds(),
+        &[(1, 1), (2, 17)]
+    );
+    assert_eq!(
+        Scene::from_toml_with_route_seed(&text, 42)
+            .unwrap()
+            .route_seeds(),
+        &[(1, 42), (2, 42)]
+    );
+}

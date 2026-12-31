@@ -69,12 +69,18 @@ to claim localisation accuracy because the positions come directly from the scri
 ### Real stages
 
 ```text
-cargo run -p cc-pipeline -- config/demo.example.toml [--frames N]
+cargo run -p cc-pipeline -- config/demo.example.toml [--frames N] [--multi] [--thresholds M,M,...] [--csv DIR]
 ```
 
 A `[real_stages]` table inside `[ground_truth]` replaces the scripted mapping with the real stages: `cc-dsp` on the simulated CSI, the `cc-mapping` `PlanarMapper`, the configured fall classifier and the `cc-alerts` rules. Its keys are `layout` (a `cc-sim` radio layout with one two-antenna receiver), `alerts` (the zones and retry policy), the optional `reflector_height_m` (default: the receiver's height), `alert_log` and `undelivered_log`. Paths resolve against the pipeline config. `spawn_real_stages` starts this pipeline. Alerts go to the alert log and, through a `RetryingSink`, to the given sink; alerts the sink never accepts go to the undelivered log.
 
-The estimated track has ID 1. Its z is the nearest scripted occupant's body height, because the planar mapper gives floor position only. The binary prints the mean and 95th-percentile floor distance to the scripted occupant. See [DEMO.md](DEMO.md) for the limits.
+The demo defaults to the single-occupant accuracy baseline in `viewer-walk.toml`. For an optional diagnostic, run
+`cargo run -p cc-pipeline -- config/demo.example.toml --multi`.
+This selects the bundled `two-occupants.toml` for this run only. A config that already selects multiple occupants keeps its own scene and always produces a diagnostic outside the baseline.
+
+The current mapper emits at most one estimate per capture. In a two-person scene, coverage therefore cannot exceed 50%. Each estimate is matched once to the nearest scripted occupant at the same timestamp. This tests the comparison logic without measuring persistent identity tracking.
+
+The runner reports horizontal errors, coverage, loss and the longest per-occupant dropout. The first two captures count towards overall loss if missed and are excluded from dropout duration while the DSP fills its initial window. Each distance limit has percentages for matched and expected observations. See the [accuracy evaluation template](ACCURACY.md) for CSV columns, commands and regression limits. Scripted centroid height is excluded from the distance calculation. See [DEMO.md](DEMO.md) for the limits.
 
 ## Using the library
 

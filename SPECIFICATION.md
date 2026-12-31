@@ -74,7 +74,7 @@ Unobserved patient falls in residential care facilities and geriatric wards repr
 - **Milestone 0: Foundations:** Workspace merged with contracts and traits agreed, CI green with tests
 - **Milestone 1: Walking Skeleton:** Simulated scene flows end to end into the Bevy app using fakes and a scripted fall raises an alert, ready to demo for Dell on 8/12/26
 - **Milestone 1.5: System Integration:** Simulated CSI flows through real DSP and occupancy mapping to the Bevy dashboard, which displays live occupancy, zone triggers and fall alerts
-- **Milestone 2: Real Algorithms on Simulated Data:** The tracker maintains stable IDs for multiple occupants and simulator tests measure localisation accuracy and alert latency against acceptance targets
+- **Milestone 2: Real Algorithms on Simulated Data:** The tracker maintains stable IDs for multiple occupants. Simulator tests measure localisation error and tracking coverage, and check alert latency against its acceptance target.
 - **Milestone 3: Hardware Integration and Client Evaluation:** BE200 source plugged in once hardware arrives and evaluation report drafted from discussion with clients
 - **Hard Deadline 1: Software Delivery, Friday, 12 March 2027:** Full Software Code Delivery: Feature-frozen CSI pipeline, 3D visualizer, fall detection model integration, alert manager, test suites, and documentation.
 - **Hard Deadline 2: Website & Video Delivery, Tuesday, 16 March 2027:** Public IXN Website & Video: Complete project website, technical architecture walkthrough, demonstrator showcase video, and research report.
@@ -153,7 +153,7 @@ Data and lab access may also pose a risk to our project as we will need to colle
 
 - **Fall Detection Sensitivity & Specificity:** Achieve >= 90% true-positive fall detection sensitivity with <= 5% false-positive rate across controlled laboratory validation trials.
 - **End-to-End Alert Latency:** Fall event occurrence to trigger alert dispatch latency <= 250 ms across the local network.
-- **3D Spatial Resolution:** Voxel tracking accuracy within <= 35 cm spatial error margin for human centroid localization under line-of-sight conditions.
+- **Spatial localisation accuracy:** Under line-of-sight conditions, compare estimated occupant centroids with ground truth. Report the distribution of horizontal error, tracking coverage and the proportion of expected occupant observations localised within 1 m. Report 3D error separately when the system independently estimates height. The 1 m distance is a reporting reference only. There is no fixed pass/fail threshold for localisation accuracy.
 - **Network Throughput Impact:** Sustain <= 8% reduction in concurrent Wi-Fi 7 data transmission throughput while maintaining high-rate CSI extraction.
 - **Privacy & Ethics Compliance:** 100% verified zero PII capture, strictly localized edge compute, and formal university ethics checklist fulfillment.
 

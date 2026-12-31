@@ -1,47 +1,72 @@
-//! Headless runner: `cc-pipeline <plugins.toml> [--frames N]`.
+//! Headless runner: `cc-pipeline <plugins.toml> [--frames N] [--multi] [--thresholds M,M,...] [--csv DIR]`.
 //!
 //! Runs with fake stages by default and supports scripted occupancy with simulated CSI.
 #![forbid(unsafe_code)]
 
-use std::path::PathBuf;
+mod cli;
+mod evaluation;
+
+use cli::{Args, parse_args};
+use evaluation::{Export, Run};
 
 use anyhow::{Context, Result, bail};
-use cc_core::{AlertKind, Track};
+use cc_core::AlertKind;
+use cc_pipeline::accuracy::{DEFAULT_THRESHOLDS, Evaluation, compare_frame};
 use cc_pipeline::{
     FakeAlertSink, FakeOptions, PipelineOptions, PipelineOutput, build_stages,
     load_pipeline_config, real_stage_source, spawn, spawn_ground_truth, spawn_real_stages,
 };
 use cc_sim::SimulatedSource;
 
-const USAGE: &str = "usage: cc-pipeline <plugins.toml> [--frames N]";
-
-fn parse_args(mut args: impl Iterator<Item = String>) -> Result<(PathBuf, Option<u64>)> {
-    let mut path = None;
-    let mut frames = None;
-    while let Some(arg) = args.next() {
-        if arg == "--frames" {
-            let value = args.next().context(USAGE)?;
-            frames = Some(
-                value
-                    .parse()
-                    .with_context(|| format!("invalid frame count {value:?}; {USAGE}"))?,
-            );
-        } else if path.is_none() {
-            path = Some(PathBuf::from(arg));
-        } else {
-            bail!("unexpected argument {arg:?}; {USAGE}");
+fn main() -> Result<()> {
+    let Args {
+        path,
+        frames,
+        multi,
+        thresholds,
+        csv,
+    } = parse_args(std::env::args().skip(1))?;
+    let (config, mut ground_truth) = load_pipeline_config(&path)?;
+    if multi {
+        let inputs = ground_truth
+            .as_mut()
+            .filter(|inputs| inputs.real_stages.is_some())
+            .context(
+                "--multi requires simulated CSI with real stages (config/demo.example.toml)",
+            )?;
+        if inputs.scene.occupants().len() < 2 {
+            inputs.scene_path = "two-occupants.toml".into();
+            inputs.scene =
+                cc_sim::Scene::from_toml(include_str!("../../cc-sim/scenes/two-occupants.toml"))?;
         }
     }
-    Ok((path.context(USAGE)?, frames))
-}
-
-fn main() -> Result<()> {
-    let (path, frames) = parse_args(std::env::args().skip(1))?;
-    let (config, ground_truth) = load_pipeline_config(&path)?;
+    if let Some(inputs) = &ground_truth
+        && inputs.real_stages.is_some()
+    {
+        match inputs.scene.occupants().len() {
+            0 => println!("Empty scene: no expected occupants"),
+            1 => println!("Single-occupant accuracy baseline"),
+            n => println!(
+                "Multi-occupant diagnostic ({n} occupants, excluded from baseline): at most one estimate per frame"
+            ),
+        }
+    }
     let mut fakes = FakeOptions::default();
     if let Some(frames) = frames {
         fakes.frame_count = frames;
     }
+    let mut run = ground_truth
+        .as_ref()
+        .filter(|i| i.real_stages.is_some())
+        .map(|i| Run::new(&path, i))
+        .transpose()?;
+    if run.is_none() && (csv.is_some() || thresholds.is_some()) {
+        bail!("accuracy options require simulated CSI with real stages (config/demo.example.toml)");
+    }
+    if let Some(real) = ground_truth.as_ref().and_then(|i| i.real_stages.as_ref()) {
+        evaluation::validate_outputs([&real.alert_log, &real.undelivered_log], csv.as_deref())?;
+    }
+    let mut export = csv.as_deref().map(Export::create).transpose()?;
     let ((pipeline, outputs), verification) = match ground_truth {
         Some(mut inputs) => match inputs.real_stages.take() {
             Some(real) => {
@@ -73,17 +98,25 @@ fn main() -> Result<()> {
             "Stages are fakes: these figures are fake-verified, not hardware-verified.",
         ),
     };
-    let mut errors = Vec::new();
+    let mut evaluation = Evaluation::default();
     for output in outputs {
         if let PipelineOutput::Frame {
+            seq,
             tracks,
             diagnostics,
             ..
         } = &output
-            && let [track] = tracks.as_slice()
             && diagnostics.estimated
         {
-            errors.extend(position_error(track, &diagnostics.ground_truth));
+            if let Some(run) = &mut run {
+                run.observe_height(diagnostics.height_source);
+            }
+            let rows = compare_frame(&diagnostics.ground_truth, tracks);
+            let warmup = *seq < cc_dsp::Pipeline::REFLECTION_WARMUP_FRAMES as u64;
+            evaluation.record(&rows, warmup);
+            if let Some(writer) = &mut export {
+                writer.record(*seq, warmup, diagnostics.height_source, &rows)?;
+            }
         }
         if let PipelineOutput::Alert(alert) = output {
             let kind = match alert.kind {
@@ -97,26 +130,13 @@ fn main() -> Result<()> {
     let report = pipeline.join()?;
     println!();
     println!("{report}");
-    if !errors.is_empty() {
-        errors.sort_by(f64::total_cmp);
-        let mean = errors.iter().sum::<f64>() / errors.len() as f64;
-        let p95 = errors[(errors.len() * 95 / 100).min(errors.len() - 1)];
-        println!(
-            "position error to the nearest scripted occupant: mean {mean:.3} m, p95 {p95:.3} m over {} of {} frames with an estimate",
-            errors.len(),
-            report.frames
-        );
+    if let Some(run) = run {
+        let result = evaluation.finish(thresholds.as_deref().unwrap_or(DEFAULT_THRESHOLDS))?;
+        run.print(&result);
+        if let Some(writer) = export {
+            writer.finish(&run, report.frames, &result)?;
+        }
     }
     println!("{verification}");
     Ok(())
-}
-
-/// Floor distance from an estimated track to the nearest scripted occupant.
-fn position_error(track: &Track, scripted: &[Track]) -> Option<f64> {
-    scripted
-        .iter()
-        .map(|truth| {
-            (track.position.x - truth.position.x).hypot(track.position.y - truth.position.y)
-        })
-        .min_by(f64::total_cmp)
 }

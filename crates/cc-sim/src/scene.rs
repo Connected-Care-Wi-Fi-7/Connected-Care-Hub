@@ -14,7 +14,7 @@ const MAX_ROUTE_DURATION_MS: u64 = 3_600_000;
 pub struct Scene {
     duration_ms: u64,
     occupants: Vec<Occupant>,
-    route_seed: Option<u64>,
+    route_seeds: Vec<(u64, u64)>,
 }
 
 /// The scene as written in TOML, before validation.
@@ -161,7 +161,7 @@ impl Scene {
             return Err(SceneLoadError::InvalidDuration);
         }
         let mut ids = HashSet::new();
-        let mut route_seed = None;
+        let mut route_seeds = Vec::new();
         let mut occupants = Vec::with_capacity(file.occupants.len());
         for occupant in file.occupants {
             if !ids.insert(occupant.id) {
@@ -173,7 +173,7 @@ impl Scene {
                     if let Some(seed) = seed {
                         route.seed = seed;
                     }
-                    route_seed = route_seed.or(Some(route.seed));
+                    route_seeds.push((occupant.id, route.seed));
                     let room = file
                         .room
                         .as_ref()
@@ -224,14 +224,19 @@ impl Scene {
         Ok(Self {
             duration_ms: file.duration_ms,
             occupants,
-            route_seed,
+            route_seeds,
         })
     }
 
     /// Returns the seed the first generated route was built from, or `None`
     /// when every occupant follows keyframes.
     pub fn route_seed(&self) -> Option<u64> {
-        self.route_seed
+        self.route_seeds.first().map(|&(_, seed)| seed)
+    }
+
+    /// Effective (occupant ID, seed) pairs for generated routes in scene order.
+    pub fn route_seeds(&self) -> &[(u64, u64)] {
+        &self.route_seeds
     }
 
     /// Returns the scene duration in milliseconds.

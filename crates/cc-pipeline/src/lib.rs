@@ -1,6 +1,7 @@
 #![doc = include_str!("../../../docs/PIPELINE.md")]
 #![forbid(unsafe_code)]
 
+pub mod accuracy;
 mod config;
 mod delivery;
 mod estimated;

@@ -244,7 +244,7 @@ mod tests {
         stats.state_latency = Some(std::time::Duration::from_millis(251));
         alarms.observe_feed(&stats, Some(1));
         assert_eq!(alarms.raised(), 1);
-        alarms.acknowledge_routine();
+        alarms.acknowledge_routine(|_| true);
         alarms.observe_feed(&stats, Some(2));
         assert_eq!(alarms.unacknowledged(), 0);
         alarms.observe_feed(&connected(true, 0), Some(3));
@@ -273,7 +273,7 @@ mod tests {
         alarms.push(alert(AlertKind::ZoneEntry, 3), None);
         assert!(alarms.has_unacknowledged_routine());
 
-        alarms.acknowledge_routine();
+        alarms.acknowledge_routine(|_| true);
         assert_eq!(alarms.unacknowledged(), 1, "the fall stays open");
         assert!(!alarms.has_unacknowledged_routine());
         let ids: Vec<u64> = alarms.ordered().filter_map(Alarm::pipeline_id).collect();

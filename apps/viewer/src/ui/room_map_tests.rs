@@ -1,5 +1,6 @@
 //! Drive the Room map design (#113) headlessly, like `interaction_tests`.
 use super::{interaction_tests::Harness, *};
+use crate::alarms::Alarm;
 
 type Labels = Vec<(String, egui::Rect)>;
 
@@ -262,4 +263,44 @@ fn tuning_edits_the_users_theme_and_not_the_room_map_colours() {
     let theme = h.app.world().resource::<Theme>();
     assert!(theme.behaviour.reduced_motion);
     assert_eq!(theme.surface, Theme::default().surface);
+}
+
+#[test]
+fn bulk_acknowledge_leaves_alerts_that_care_hides_open() {
+    let mut h = room_map(1280., 760.);
+    let slow = Some(std::time::Duration::from_millis(400));
+    let entry = cc_core::Alert {
+        id: 90,
+        kind: cc_core::AlertKind::ZoneEntry,
+        timestamp: 1,
+        track_id: Some(1),
+        zone_id: Some(1),
+    };
+    h.app
+        .world_mut()
+        .resource_mut::<AlertLog>()
+        .push(entry, slow);
+    h.fall();
+    // Three zone entries, the slow one, the fall, and the hidden condition.
+    assert_eq!(h.log().unacknowledged(), 6);
+    let more = |h: &mut Harness| {
+        let labels = settle(h);
+        let heading = (labels.iter())
+            .find(|(label, _)| label.contains("open alert"))
+            .unwrap_or_else(|| panic!("no heading: {labels:?}"));
+        let edge = 1280. - 12. - h.app.world().resource::<Theme>().inset();
+        h.click_at(egui::pos2(edge - 16., heading.1.center().y));
+    };
+    more(&mut h);
+    h.click("Acknowledge medium and low");
+    let open: Vec<_> = (h.log().ordered())
+        .filter(|alarm| !alarm.acknowledged)
+        .map(Alarm::title)
+        .collect();
+    assert_eq!(open, ["Possible fall", "High latency"]);
+    // Engineering lists the condition, so there the same action covers it.
+    h.click("Engineering");
+    more(&mut h);
+    h.click("Acknowledge medium and low");
+    assert_eq!(h.log().unacknowledged(), h.log().unacknowledged_high());
 }

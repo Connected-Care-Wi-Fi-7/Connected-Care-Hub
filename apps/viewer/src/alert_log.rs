@@ -227,10 +227,12 @@ impl AlertLog {
         false
     }
 
-    /// Acknowledge routine and technical events only. Falls require an individual action.
-    pub fn acknowledge_routine(&mut self) {
+    /// Acknowledge the routine and technical events that `listed` accepts, so
+    /// nobody acknowledges an alert they cannot see. Falls require an
+    /// individual action.
+    pub fn acknowledge_routine(&mut self, listed: impl Fn(&Alarm) -> bool) {
         for entry in &mut self.entries {
-            if entry.priority() != Priority::High {
+            if entry.priority() != Priority::High && listed(entry) {
                 entry.acknowledged = true;
             }
         }

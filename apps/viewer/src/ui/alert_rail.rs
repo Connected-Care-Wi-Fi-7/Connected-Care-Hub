@@ -93,7 +93,7 @@ impl Rail {
                 )
                 .clicked()
             {
-                log.acknowledge_routine();
+                log.acknowledge_routine(|_| true);
                 ui.close();
             }
             ui.label(widgets::muted(theme, "Acknowledge each fall separately."));

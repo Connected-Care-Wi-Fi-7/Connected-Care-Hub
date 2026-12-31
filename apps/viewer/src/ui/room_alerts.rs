@@ -92,7 +92,7 @@ impl RoomAlerts {
         if !busy {
             self.raised = log.raised();
         }
-        let routine = log.has_unacknowledged_routine();
+        let routine = (shown.iter()).any(|a| !a.acknowledged && a.priority() != Priority::High);
         if let Some(chosen) = list(ui, cx, area, (open, routine), &rows, jump, &mut drawn) {
             action = Some(chosen);
         }
@@ -101,7 +101,9 @@ impl RoomAlerts {
             Some(Action::Acknowledge(id)) => {
                 log.acknowledge(id);
             }
-            Some(Action::AcknowledgeRoutine) => log.acknowledge_routine(),
+            Some(Action::AcknowledgeRoutine) => {
+                log.acknowledge_routine(|alarm| relevant(alarm, cx.mode));
+            }
             None => {}
         }
         drawn

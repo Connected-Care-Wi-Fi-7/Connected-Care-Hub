@@ -194,6 +194,10 @@ impl Harness {
 
     pub(super) fn click(&mut self, label: &str) {
         let pos = self.position(label);
+        self.click_at(pos);
+    }
+
+    pub(super) fn click_at(&mut self, pos: egui::Pos2) {
         self.draw(vec![egui::Event::PointerMoved(pos)]);
         for pressed in [true, false] {
             self.draw(vec![egui::Event::PointerButton {

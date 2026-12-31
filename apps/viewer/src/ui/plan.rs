@@ -659,6 +659,25 @@ mod tests {
     use super::*;
 
     #[test]
+    fn the_3d_lens_places_the_focus_centrally_and_hides_points_behind_the_camera() {
+        let space = cc_mapping::SpaceConfig::from_toml(include_str!(
+            "../../../../config/space.example.toml"
+        ))
+        .unwrap();
+        let orbit = Orbit::fit(&crate::scene::ScenePlugin::new(space).room_for_tests());
+        let viewport = Rect::from_min_size(pos2(100., 50.), vec2(600., 400.));
+        let lens = Lens::Room {
+            clip_from_world: orbit.clip_from_world(viewport.aspect_ratio()),
+            viewport,
+        };
+        let centre = lens.project(orbit.focus).unwrap();
+        assert!(centre.distance(viewport.center()) < 0.01);
+        // Labels and zones rely on this: a point behind the eye is not drawn.
+        let eye = orbit.transform().translation;
+        assert_eq!(lens.project(eye + (eye - orbit.focus)), None);
+    }
+
+    #[test]
     fn camera_motion_uses_elapsed_time_and_respects_reduced_motion() {
         let mut pose = CameraPose::default();
         let goal = CameraPose {

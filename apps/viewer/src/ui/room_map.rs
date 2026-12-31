@@ -30,10 +30,10 @@ pub(super) struct RoomMap {
 impl RoomMap {
     /// Applies the colours and sizes to the user's theme. Writes the theme
     /// only when it changes.
-    pub(super) fn sync(&mut self, window: egui::Vec2, theme: &mut ResMut<Theme>) {
+    pub(super) fn sync(&mut self, window: egui::Vec2, light: bool, theme: &mut ResMut<Theme>) {
         // Larger text and panels on a large screen seen from afar.
         let scale = (window.x / 1280.0).min(window.y / 760.0);
-        let wanted = self.base_mut(theme).dashboard(false, scale.clamp(1.0, 1.3));
+        let wanted = self.base_mut(theme).dashboard(light, scale.clamp(1.0, 1.3));
         if wanted != **theme {
             **theme = wanted;
         }
@@ -77,6 +77,7 @@ pub(super) fn show(
         &status,
         &mut view.mode,
         &mut view.panels,
+        &mut view.settings.light,
         view.scenarios.as_deref_mut(),
     );
     let mode = *view.mode;
@@ -178,6 +179,7 @@ fn header(
     status: &top_bar::Status,
     mode: &mut ViewMode,
     panels: &mut PanelVisibility,
+    light: &mut bool,
     scenarios: Option<&mut Scenarios>,
 ) {
     let width = root.available_width();
@@ -212,7 +214,7 @@ fn header(
             top_bar::mode_tabs(ui, theme, tabs, mode);
             let menu = if width < body * 52.0 { h } else { body * 6.1 };
             let menu = at(r.right() - gap - menu, menu);
-            top_bar::view_menu(ui, theme, menu, panels, scenarios);
+            top_bar::view_menu(ui, theme, menu, panels, light, scenarios);
             let state = Rect::from_min_max(
                 pos2(tabs.right() + gap, r.top()),
                 pos2(menu.left() - gap, r.bottom()),

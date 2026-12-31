@@ -14,7 +14,7 @@ pub(super) fn show(
     open: &mut bool,
     status: &mut Option<String>,
 ) {
-    // Room map brings its own colours, so editing them here would show nothing.
+    // The dark colours are fixed, so editing colours then would show nothing.
     let own_colours = theme.surface != style.surface;
     egui::Window::new("Theme tuning")
         .open(open)
@@ -76,7 +76,7 @@ pub(super) fn show(
             if own_colours {
                 ui.label(widgets::muted(
                     style,
-                    "The dashboard uses its own dark colours, so colour changes do not show.",
+                    "These are the light colours. Choose View, then Light, to see them.",
                 ));
             }
             CollapsingHeader::new("Colours").show(ui, |ui| {

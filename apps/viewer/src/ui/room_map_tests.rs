@@ -69,6 +69,36 @@ fn settle(h: &mut Harness) -> Labels {
 }
 
 #[test]
+fn the_view_starts_dark_in_2d_and_both_choices_are_kept_as_settings() {
+    let mut h = room_map(1280., 760.);
+    h.app.world_mut().insert_resource(RoomView::stub());
+    settle(&mut h);
+    let settings = |h: &Harness| *h.app.world().resource::<Settings>();
+    let dark = |h: &Harness| {
+        let theme = h.app.world().resource::<Theme>();
+        theme.egui_style().visuals.dark_mode
+    };
+    assert_eq!(settings(&h), Settings::default());
+    assert!(dark(&h) && !h.controls.plan.three_d);
+    h.click("3D");
+    assert!(settings(&h).three_d);
+    h.click("View");
+    h.click("Light");
+    settle(&mut h);
+    assert!(settings(&h).light && !dark(&h));
+    // The saved choices are what a restart shows.
+    let mut h = room_map(1280., 760.);
+    h.app.world_mut().insert_resource(RoomView::stub());
+    *h.app.world_mut().resource_mut::<Settings>() = Settings {
+        three_d: true,
+        light: true,
+    };
+    settle(&mut h);
+    assert!(h.controls.plan.three_d && !dark(&h));
+    assert!(h.app.world().resource::<RoomView>().enabled);
+}
+
+#[test]
 fn zones_in_3d_are_named_under_the_pointer_or_when_the_tiles_are_hidden() {
     let mut h = room_map(1280., 760.);
     h.app.world_mut().insert_resource(RoomView::stub());

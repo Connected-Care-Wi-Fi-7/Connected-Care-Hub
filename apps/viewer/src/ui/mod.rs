@@ -38,6 +38,7 @@ use crate::{
     room_view::RoomView,
     scenario::Scenarios,
     scene::{Devices, Room, TrackTrails},
+    settings::Settings,
     telemetry::InputRate,
     theme::{ApplyTheme, Theme, ThemeFile, fonts_ready},
 };
@@ -90,6 +91,7 @@ impl Plugin for UiPlugin {
 fn init_resources(app: &mut App) {
     app.init_resource::<PanelVisibility>()
         .init_resource::<ViewMode>()
+        .init_resource::<Settings>()
         // Only real-stage launches fill it; the walking demo has none.
         .init_resource::<StageOverlay>();
 }
@@ -138,6 +140,7 @@ struct ViewState<'w> {
     file: ResMut<'w, ThemeFile>,
     panels: ResMut<'w, PanelVisibility>,
     mode: ResMut<'w, ViewMode>,
+    settings: ResMut<'w, Settings>,
     log: ResMut<'w, AlertLog>,
     scenarios: Option<ResMut<'w, Scenarios>>,
     room_view: Option<ResMut<'w, RoomView>>,
@@ -176,10 +179,13 @@ fn dashboard(root: &mut egui::Ui, feed: &Feed, view: &mut ViewState, controls: &
     view.log
         .note_arrivals(now, |alarm| places::of_alarm(feed, alarm));
     controls.room.observe(feed, now);
-    controls.room.sync(window, &mut view.theme);
+    let light = view.settings.light;
+    controls.room.sync(window, light, &mut view.theme);
+    controls.plan.three_d = view.settings.three_d;
     let canvas = view.theme.surface.canvas.egui();
     root.painter().rect_filled(root.max_rect(), 0.0, canvas);
     let drawn = room_map::show(root, feed, view, controls);
+    view.settings.three_d = controls.plan.three_d;
     let ViewState {
         theme,
         file,

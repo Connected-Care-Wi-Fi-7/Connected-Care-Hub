@@ -112,6 +112,7 @@ pub(super) fn view_menu(
     theme: &Theme,
     rect: Rect,
     panels: &mut PanelVisibility,
+    light: &mut bool,
     scenarios: Option<&mut Scenarios>,
 ) {
     let response = ui
@@ -155,9 +156,13 @@ pub(super) fn view_menu(
                 scenario_menu(ui, scenarios);
                 ui.separator();
             }
+            ui.label(egui::RichText::new("Appearance").strong());
+            ui.radio_value(light, false, "Dark");
+            ui.radio_value(light, true, "Light");
+            ui.separator();
             ui.checkbox(&mut panels.tuning, "Theme tuning (F12)");
         });
-    response.on_hover_text("Scenario and theme settings");
+    response.on_hover_text("Scenario and appearance");
 }
 
 /// Replace or restart the feed without restarting the viewer.

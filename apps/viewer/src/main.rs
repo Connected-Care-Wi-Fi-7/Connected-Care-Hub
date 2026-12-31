@@ -13,6 +13,7 @@ mod pipeline_source;
 mod room_view;
 mod scenario;
 mod scene;
+mod settings;
 mod telemetry;
 mod theme;
 mod ui;
@@ -134,6 +135,7 @@ fn main() -> Result<()> {
         }))
         .add_plugins((
             theme::ThemePlugin::new(PathBuf::from(theme::DEFAULT_PATH)),
+            settings::SettingsPlugin::new(PathBuf::from(settings::DEFAULT_PATH)),
             bridge::BridgePlugin,
             alert_log::AlertLogPlugin,
             scene,

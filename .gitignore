@@ -32,8 +32,9 @@ logs/
 *.pcap
 *.pcapng
 
-# --- Local viewer theme (written by the tuning panel, F12) ---
+# --- Local viewer theme (tuning panel, F12) and view settings ---
 /config/viewer-theme.toml
+/config/viewer-settings.toml
 
 # --- Secrets and local environment ---
 .env

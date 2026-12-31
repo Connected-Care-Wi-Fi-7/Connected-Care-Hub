@@ -4,6 +4,7 @@
 #![forbid(unsafe_code)]
 
 mod cli;
+mod evaluation;
 
 use cli::{Args, parse_args};
 
@@ -51,6 +52,11 @@ fn main() -> Result<()> {
     if let Some(frames) = frames {
         fakes.frame_count = frames;
     }
+    let mut run = ground_truth
+        .as_ref()
+        .filter(|i| i.real_stages.is_some())
+        .map(|i| evaluation::Run::new(&path, i))
+        .transpose()?;
     let ((pipeline, outputs), verification) = match ground_truth {
         Some(mut inputs) => match inputs.real_stages.take() {
             Some(real) => {
@@ -92,6 +98,9 @@ fn main() -> Result<()> {
             && let [track] = tracks.as_slice()
             && diagnostics.estimated
         {
+            if let Some(run) = &mut run {
+                run.observe_height(diagnostics.height_source);
+            }
             errors.extend(position_error(track, &diagnostics.ground_truth));
         }
         if let PipelineOutput::Alert(alert) = output {
@@ -115,6 +124,9 @@ fn main() -> Result<()> {
             errors.len(),
             report.frames
         );
+    }
+    if let Some(run) = run {
+        run.print_settings();
     }
     println!("{verification}");
     Ok(())

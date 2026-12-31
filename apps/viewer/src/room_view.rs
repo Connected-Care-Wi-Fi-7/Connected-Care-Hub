@@ -101,6 +101,37 @@ pub(crate) struct RoomView {
     receiver_mesh: Handle<Mesh>,
 }
 
+#[cfg(test)]
+impl RoomView {
+    /// A view without a GPU, so tests of the panel can switch to 3D.
+    pub(crate) fn stub() -> Self {
+        Self {
+            enabled: false,
+            size: UVec2::ONE,
+            cells: true,
+            trails: true,
+            zones: true,
+            radios: true,
+            grid: true,
+            scripted: true,
+            orbit: None,
+            texture: egui::TextureId::User(0),
+            image: default(),
+            floor: default(),
+            access_point: default(),
+            receiver: default(),
+            voxel: default(),
+            held: default(),
+            cube: default(),
+            area: default(),
+            person: default(),
+            body: default(),
+            ap_mesh: default(),
+            receiver_mesh: default(),
+        }
+    }
+}
+
 #[derive(Component)]
 struct Voxel;
 

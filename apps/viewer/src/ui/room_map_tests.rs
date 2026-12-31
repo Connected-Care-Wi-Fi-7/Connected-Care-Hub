@@ -69,6 +69,41 @@ fn settle(h: &mut Harness) -> Labels {
 }
 
 #[test]
+fn zones_in_3d_are_named_under_the_pointer_or_when_the_tiles_are_hidden() {
+    let mut h = room_map(1280., 760.);
+    h.app.world_mut().insert_resource(RoomView::stub());
+    h.click("3D");
+    // The tiles, on the left, name every zone too.
+    let on_map = |labels: &Labels| -> Vec<String> {
+        (labels.iter())
+            .filter(|(text, at)| at.left() > 280. && ["Bed", "Doorway"].contains(&&**text))
+            .map(|(text, _)| text.clone())
+            .collect()
+    };
+    let mut named = Vec::new();
+    for x in (300..920).step_by(40) {
+        for y in (140..720).step_by(20) {
+            let pointer = egui::pos2(x as f32, y as f32);
+            let labels = h.draw(vec![egui::Event::PointerMoved(pointer)]);
+            named.push(on_map(&labels));
+        }
+    }
+    assert!(
+        named.iter().any(Vec::is_empty),
+        "the pointer is off the zones"
+    );
+    assert!(named.iter().all(|names| names.len() <= 1));
+    for zone in ["Bed", "Doorway"] {
+        assert!(named.iter().any(|names| names == &[zone]), "no {zone}");
+    }
+    h.draw(vec![egui::Event::PointerMoved(egui::pos2(20., 740.))]);
+    let world = h.app.world_mut();
+    world.resource_mut::<PanelVisibility>().expanded = true;
+    settle(&mut h);
+    assert_eq!(on_map(&h.draw(vec![])).len(), 2, "no tiles to be the key");
+}
+
+#[test]
 fn care_lets_go_of_a_radio_that_only_engineering_shows() {
     let mut h = room_map(1280., 760.);
     h.click("Engineering");

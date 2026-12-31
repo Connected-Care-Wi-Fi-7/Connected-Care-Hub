@@ -12,6 +12,16 @@ pub(crate) const STEP_MS: u64 = 50;
 const WANDER_MS: (f64, f64) = (2_000.0, 6_000.0);
 /// Largest share of the turn rate used for gentle wandering curves.
 const WANDER_TURN_SHARE: f64 = 0.4;
+/// How long a random fall keeps the occupant on the floor before they get up.
+const RANDOM_DOWN_MS: u64 = 5_000;
+/// Walking time kept clear before and after each random fall, so the
+/// occupant is moving when they fall and the classifier's cooldown has passed.
+const RANDOM_FALL_GAP_MS: u64 = 3_000;
+/// Draws tried for each random fall before giving up.
+const RANDOM_FALL_TRIES: usize = 1_000;
+/// Mixed into the route seed for the random fall times, so they do not
+/// change the walk's own draws.
+const FALL_STREAM: u64 = 0xfa11;
 
 /// The floor area a generated route must stay in, from the floor corner at (0, 0).
 #[derive(Debug, Deserialize)]
@@ -49,6 +59,8 @@ pub(crate) struct RouteConfig {
     stops: Vec<Stop>,
     #[serde(default)]
     falls: Vec<Fall>,
+    #[serde(default)]
+    random_falls: u32,
 }
 
 /// A period in which the occupant stands still.
@@ -78,6 +90,18 @@ pub(crate) struct Fall {
 }
 
 impl Fall {
+    /// A random fall at `start_ms` with the default shape.
+    fn random(start_ms: u64) -> Self {
+        Self {
+            start_ms,
+            fall_ms: default_fall_ms(),
+            down_ms: Some(RANDOM_DOWN_MS),
+            rise_ms: default_rise_ms(),
+            shift_m: default_shift(),
+            low_height_m: default_low_height(),
+        }
+    }
+
     /// When the drop ends and the occupant lands.
     fn landed_ms(&self) -> u64 {
         self.start_ms.saturating_add(self.fall_ms)
@@ -247,6 +271,9 @@ impl RouteConfig {
             }
             previous_end = end.unwrap_or(duration_ms);
         }
+        if self.random_falls > 0 && !self.falls.is_empty() {
+            return Err("use either falls or random_falls, not both");
+        }
         Ok(())
     }
 
@@ -290,6 +317,40 @@ impl RouteConfig {
         Ok(holds)
     }
 
+    /// The falls written in the file, or `random_falls` placed from the seed:
+    /// each away from stops and other falls by [`RANDOM_FALL_GAP_MS`].
+    fn falls(&self, id: u64, duration_ms: u64) -> Result<Vec<Fall>, &'static str> {
+        if self.random_falls == 0 {
+            return Ok(self.falls.clone());
+        }
+        let span = Fall::random(0).standing_ms().unwrap_or(0);
+        let gap = RANDOM_FALL_GAP_MS;
+        let mut rng = Rng(mix64(self.seed) ^ mix64(id) ^ mix64(FALL_STREAM));
+        let mut taken: Vec<[u64; 2]> = self
+            .stops
+            .iter()
+            .map(|stop| [stop.start_ms, stop.start_ms + stop.duration_ms])
+            .collect();
+        let latest = duration_ms
+            .checked_sub(span + gap)
+            .filter(|&late| late > gap);
+        let latest = latest.ok_or("the scene is too short for random_falls")?;
+        let mut falls = Vec::new();
+        for _ in 0..self.random_falls {
+            let start = (0..RANDOM_FALL_TRIES)
+                .map(|_| rng.between(gap as f64, latest as f64) as u64)
+                .find(|&start| {
+                    let [low, high] = [start - gap, start + span + gap];
+                    taken.iter().all(|&[from, to]| high <= from || low >= to)
+                })
+                .ok_or("random_falls do not fit between the stops")?;
+            taken.push([start, start + span]);
+            falls.push(Fall::random(start));
+        }
+        falls.sort_unstable_by_key(|fall| fall.start_ms);
+        Ok(falls)
+    }
+
     /// Draws seeded rates for speeding up and slowing down: speeding up from
     /// `min_accel_m_s2` to `max_accel_m_s2`, then slowing from that rate to
     /// `max_decel_m_s2`, so a walker never slows more gently than it sped up.
@@ -312,11 +373,11 @@ impl RouteConfig {
     ) -> Result<Generated, RouteError> {
         self.validate(room, duration_ms)
             .map_err(RouteError::Invalid)?;
-        let falls = &self.falls;
-        self.validate_falls(falls, duration_ms)
+        let falls = self.falls(id, duration_ms).map_err(RouteError::Invalid)?;
+        self.validate_falls(&falls, duration_ms)
             .map_err(RouteError::Invalid)?;
         let holds = self
-            .holds(falls, duration_ms)
+            .holds(&falls, duration_ms)
             .map_err(RouteError::Invalid)?;
         let margin = self.wall_margin_m;
         let mut rng = Rng(mix64(self.seed) ^ mix64(id));

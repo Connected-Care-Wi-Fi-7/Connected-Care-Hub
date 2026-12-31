@@ -14,6 +14,14 @@ fn rect(labels: &Labels, text: &str) -> egui::Rect {
         .1
 }
 
+/// The title of the fall card. The tile of the zone says the same further left.
+fn fall_card(labels: &Labels) -> egui::Rect {
+    let titles = labels.iter().filter(|(text, _)| text == "Possible fall");
+    (titles.map(|(_, rect)| *rect))
+        .max_by(|a, b| a.left().total_cmp(&b.left()))
+        .unwrap_or_else(|| panic!("no fall card: {labels:?}"))
+}
+
 /// A Room map with the two demo zones and one person standing in the bed zone.
 fn room_map(width: f32, height: f32) -> Harness {
     let mut h = Harness::new(width, height);
@@ -41,6 +49,9 @@ fn person_at(h: &mut Harness, x: f64, y: f64) {
         cells: vec![cc_core::OccupancyState::Unknown],
     };
     let world = h.app.world_mut();
+    // Track 1, which is also the track of `Harness::fall`.
+    let point = world.resource::<Room>().floor_position(x, y);
+    world.resource_mut::<TrackTrails>().put(1, point);
     world.resource_mut::<LatestOccupancy>().0 = Some(cc_core::OccupancyFrame {
         timestamp: 1,
         grid,
@@ -111,8 +122,13 @@ fn a_possible_fall_names_the_place_and_age_beside_the_room() {
         person_at(&mut h, 0.5, 0.5);
         let labels = settle(&mut h);
         assert!(!has(&labels, "Care alert"), "no pop-up over the room");
-        assert!(has(&labels, "Bed · 12 s ago"), "{labels:?}");
-        let fall = rect(&labels, "Possible fall");
+        let fall = fall_card(&labels);
+        // The zone entries carry the same words, so look right below the title.
+        let below = fall.translate(egui::vec2(0., fall.height()));
+        assert!(
+            (labels.iter()).any(|(text, at)| text == "Bed · 12 s ago" && at.intersects(below)),
+            "{labels:?}"
+        );
         let person = rect(&labels, "Person");
         assert!(person.right() < fall.left(), "{person:?} {fall:?}");
         h.click(if has(&labels, "Dismiss") {
@@ -303,4 +319,21 @@ fn bulk_acknowledge_leaves_alerts_that_care_hides_open() {
     more(&mut h);
     h.click("Acknowledge medium and low");
     assert_eq!(h.log().unacknowledged(), h.log().unacknowledged_high());
+}
+
+#[test]
+fn a_zone_with_a_possible_fall_still_shows_who_is_there() {
+    for (width, height) in [(640., 480.), (1280., 760.), (1920., 1080.)] {
+        let mut h = room_map(width, height);
+        h.fall();
+        let labels = settle(&mut h);
+        assert!(has(&labels, "Bed · Occupied"), "{labels:?}");
+        // The person leaves the bed, and the fall stays open.
+        person_at(&mut h, 2.0, 0.5);
+        let labels = settle(&mut h);
+        assert!(has(&labels, "Bed · Empty"), "{labels:?}");
+        h.app.world_mut().resource_mut::<BridgeStats>().connected = false;
+        let labels = settle(&mut h);
+        assert!(has(&labels, "Bed · Unknown"), "{labels:?}");
+    }
 }

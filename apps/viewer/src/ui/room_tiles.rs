@@ -174,18 +174,22 @@ fn tiles(feed: &Feed, log: &AlertLog, last: &LastSeen, now: f64) -> Vec<Tile> {
             .any(|(_, [x, y])| *x >= min[0] && *x < max[0] && *y >= min[1] && *y < max[1]);
         let fall = (log.ordered().take(log.unacknowledged_high()))
             .any(|alarm| alarm.place.as_deref() == Some(name));
-        let (value, tone) = if fall {
-            ("Possible fall", Tone::Alarm)
-        } else if unsure {
+        let (here, tone) = if unsure {
             ("Unknown", Tone::Quiet)
         } else if inside {
             ("Occupied", Tone::Active)
         } else {
             ("Empty", Tone::Normal)
         };
+        // A fall does not hide whether someone is there now.
+        let (name, value, tone) = if fall {
+            (format!("{name} · {here}"), "Possible fall", Tone::Alarm)
+        } else {
+            (name.clone(), here, tone)
+        };
         tiles.push(Tile {
             icon: if fall { Icon::Warning } else { Icon::Zone },
-            name: name.clone(),
+            name,
             value: value.into(),
             tone,
         });

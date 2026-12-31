@@ -11,6 +11,7 @@ use bevy::{
     render::render_resource::{Extent3d, TextureFormat},
 };
 use bevy_egui::{EguiTextureHandle, EguiUserTextures, egui};
+use cc_pipeline::ESTIMATED_TRACK_ID;
 
 use crate::{
     bridge::{BridgeStats, LatestDiagnostics, LatestOccupancy, LatestTracks},
@@ -36,6 +37,8 @@ const STICK_RADIUS: f32 = 0.035;
 pub(crate) const PERSON_HEIGHT: f32 = 1.0;
 /// Opacity of occupied voxels, out of 255, so people inside stay visible.
 const VOXEL_ALPHA: u8 = 90;
+/// How often the last measured position pulses, in pulses per second.
+const HELD_PULSE_HZ: f64 = 1.0;
 
 /// Spawns the 3D room and renders it while the plan shows the 3D view.
 pub struct RoomViewPlugin;
@@ -50,7 +53,9 @@ impl Plugin for RoomViewPlugin {
             .add_systems(Startup, (setup, keep_lines_in_3d))
             .add_systems(
                 Update,
-                (resize, recolour, outline, radios, voxels, people, markings),
+                (
+                    resize, recolour, outline, radios, voxels, people, held, markings,
+                ),
             );
     }
 }
@@ -77,6 +82,7 @@ pub(crate) struct RoomView {
     access_point: Handle<StandardMaterial>,
     receiver: Handle<StandardMaterial>,
     voxel: Handle<StandardMaterial>,
+    held: Handle<StandardMaterial>,
     cube: Handle<Mesh>,
     person: Handle<Mesh>,
     stick: Handle<Mesh>,
@@ -90,6 +96,12 @@ struct Voxel;
 /// An access point or receiver marker.
 #[derive(Component)]
 struct Radio;
+
+/// The ball or the stick of the last measured position's marker.
+#[derive(Component)]
+struct HeldPart {
+    head: bool,
+}
 
 /// The ball or the stick of one track's marker.
 #[derive(Component)]
@@ -153,6 +165,10 @@ fn setup(
             alpha_mode: AlphaMode::Blend,
             ..matte(theme.marker.person.bevy_alpha(VOXEL_ALPHA))
         }),
+        held: materials.add(StandardMaterial {
+            alpha_mode: AlphaMode::Blend,
+            ..matte(track_colour(ESTIMATED_TRACK_ID).bevy())
+        }),
         cube: meshes.add(Cuboid::from_length(1.0)),
         person: meshes.add(Sphere::new(PERSON_RADIUS)),
         stick: meshes.add(Cylinder::new(STICK_RADIUS, 1.0)),
@@ -190,6 +206,15 @@ fn setup(
         Transform::from_translation(room.centre()),
         layer.clone(),
     ));
+    for (head, mesh) in [(true, &view.person), (false, &view.stick)] {
+        commands.spawn((
+            Mesh3d(mesh.clone()),
+            MeshMaterial3d(view.held.clone()),
+            HeldPart { head },
+            Visibility::Hidden,
+            layer.clone(),
+        ));
+    }
     commands.insert_resource(view);
 }
 
@@ -388,6 +413,47 @@ fn people(
     }
 }
 
+/// The last measured position while the estimate is held: the track's person,
+/// pulsing to show nobody is seen there right now.
+fn held(
+    view: Res<RoomView>,
+    trails: Res<TrackTrails>,
+    (theme, time): (Res<Theme>, Res<Time>),
+    mut materials: ResMut<Assets<StandardMaterial>>,
+    mut parts: Query<(&HeldPart, &mut Transform, &mut Visibility)>,
+) {
+    let point = trails.held_position().filter(|_| view.enabled);
+    for (part, mut transform, mut visibility) in &mut parts {
+        *visibility = if point.is_some() {
+            Visibility::Inherited
+        } else {
+            Visibility::Hidden
+        };
+        if let Some(point) = point {
+            let part = PersonPart {
+                id: ESTIMATED_TRACK_ID,
+                head: part.head,
+            };
+            *transform = part_transform(&part, point.with_y(PERSON_HEIGHT));
+        }
+    }
+    if point.is_some()
+        && let Some(mut material) = materials.get_mut(&view.held)
+    {
+        let alpha = held_alpha(time.elapsed_secs_f64(), theme.behaviour.reduced_motion);
+        material.base_color = track_colour(ESTIMATED_TRACK_ID).bevy().with_alpha(alpha);
+    }
+}
+
+/// Opacity of the held person: a slow pulse, or steady with reduced motion.
+fn held_alpha(seconds: f64, reduced_motion: bool) -> f32 {
+    if reduced_motion {
+        return 0.5;
+    }
+    let wave = (seconds * HELD_PULSE_HZ * std::f64::consts::TAU).sin() * 0.5 + 0.5;
+    0.25 + 0.6 * wave as f32
+}
+
 /// Trails and scripted positions on the floor, and centroids that have no
 /// track ID yet.
 fn markings(
@@ -431,5 +497,23 @@ fn markings(
             gizmos.sphere(Isometry3d::from_translation(top), PERSON_RADIUS, person);
             gizmos.line(centre + lift, top, person);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_held_person_pulses_but_stays_visible_and_steady_with_reduced_motion() {
+        let alphas: Vec<f32> = (0..40)
+            .map(|i| held_alpha(f64::from(i) * 0.025, false))
+            .collect();
+        let (low, high) = alphas
+            .iter()
+            .fold((1.0f32, 0.0f32), |(lo, hi), &a| (lo.min(a), hi.max(a)));
+        assert!(low >= 0.25 && high <= 0.85, "{low}..{high}");
+        assert!(high - low > 0.5, "one second covers a whole pulse");
+        assert_eq!(held_alpha(0.3, true), held_alpha(0.8, true));
     }
 }

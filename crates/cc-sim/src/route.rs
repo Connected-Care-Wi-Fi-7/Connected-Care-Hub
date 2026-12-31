@@ -183,10 +183,17 @@ impl RouteConfig {
             .windows(2)
             .map(|pair| [pair[0][1], pair[1][0]])
             .collect();
+        let holds = self
+            .stops
+            .iter()
+            .map(|stop| [stop.start_ms, stop.start_ms + stop.duration_ms])
+            .collect();
         let walk = Walk {
             route: self,
             start_accel,
+            holds,
             ramps,
+            boundaries: Vec::new(),
             bounds: [
                 [margin, room.width_m - margin],
                 [margin, room.depth_m - margin],
@@ -195,25 +202,31 @@ impl RouteConfig {
             duration_ms,
         };
         // Set off roughly towards the middle of the room, so a start by a wall
-        // does not face straight into it.
-        let inwards =
-            (room.depth_m / 2.0 - self.start[1]).atan2(room.width_m / 2.0 - self.start[0]);
+        // does not face straight into it. Prefer the random heading, but fall
+        // back towards facing the middle if the walker could not turn away from
+        // a nearby wall in time.
+        let set_off = |walker: Walker, offset: f64, start_ms: u64| {
+            let [x, y] = walker.position;
+            let inwards = (room.depth_m / 2.0 - y).atan2(room.width_m / 2.0 - x);
+            let facing = |offset: f64| Walker {
+                heading: wrap(inwards + offset),
+                ..walker
+            };
+            [offset, offset / 2.0, 0.0]
+                .into_iter()
+                .map(facing)
+                .find(|walker| walk.escape(walker, start_ms).is_some())
+                .unwrap_or_else(|| facing(0.0))
+        };
         let pace = rng.between(self.min_speed_m_s, self.max_speed_m_s);
         let offset = rng.between(-PI / 3.0, PI / 3.0);
-        // Prefer the random heading, but fall back towards facing the middle if
-        // the walker could not turn away from a nearby wall in time.
-        let accel = start_accel;
-        let walker_facing = |offset: f64| Walker {
+        let start = Walker {
             position: self.start,
-            heading: wrap(inwards + offset),
+            heading: 0.0,
             pace,
-            accel,
+            accel: start_accel,
         };
-        let mut walker = [offset, offset / 2.0, 0.0]
-            .into_iter()
-            .map(walker_facing)
-            .find(|walker| walk.escape(walker, 0).is_some())
-            .unwrap_or_else(|| walker_facing(0.0));
+        let mut walker = set_off(start, offset, 0);
         let mut target_pace = walker.pace;
         let mut wander_turn = 0.0;
         let mut next_wander_ms = 0;
@@ -302,8 +315,12 @@ struct Walk<'a> {
     route: &'a RouteConfig,
     /// Rate of speeding up from rest at the scene start.
     start_accel: f64,
-    /// Rates of slowing into and speeding up out of each stop, in stop order.
+    /// Start and end of each stop, in time order.
+    holds: Vec<[u64; 2]>,
+    /// Rates of slowing into and speeding up out of each hold, in hold order.
     ramps: Vec<[f64; 2]>,
+    /// Times that steps must end on, in order.
+    boundaries: Vec<u64>,
     bounds: [[f64; 2]; 2],
     max_turn: f64,
     duration_ms: u64,
@@ -311,7 +328,10 @@ struct Walk<'a> {
 
 impl Walk<'_> {
     fn step_end(&self, start_ms: u64) -> u64 {
-        (start_ms + STEP_MS).min(self.duration_ms)
+        let boundary = self.boundaries.iter().find(|&&time| time > start_ms);
+        (start_ms + STEP_MS)
+            .min(self.duration_ms)
+            .min(boundary.copied().unwrap_or(u64::MAX))
     }
 
     /// The fastest the walker may go during the step from `start_ms`: zero
@@ -321,10 +341,9 @@ impl Walk<'_> {
         let end_ms = self.step_end(start_ms);
         let seconds = |ms: u64| ms as f64 / 1_000.0;
         let mut cap = self.start_accel * seconds(start_ms);
-        for (stop, [slow, speed_up]) in self.route.stops.iter().zip(&self.ramps) {
-            let stop_end = stop.start_ms + stop.duration_ms;
-            let limit = if end_ms <= stop.start_ms {
-                slow * seconds(stop.start_ms - end_ms)
+        for (&[stop_start, stop_end], [slow, speed_up]) in self.holds.iter().zip(&self.ramps) {
+            let limit = if end_ms <= stop_start {
+                slow * seconds(stop_start - end_ms)
             } else if start_ms >= stop_end {
                 speed_up * seconds(start_ms - stop_end)
             } else {

@@ -1,0 +1,17 @@
+# One occupant walks a seeded random route around a 5 m by 4 m room for
+# 90 seconds and falls twice at seeded times. Each time they halt, drop to
+# 0.25 m over 250 ms with a 0.5 m slide, stay down for 5 s, get up over 2 s
+# and walk on. Scene::falls lists the fall times.
+duration_ms = 90000
+
+[room]
+width_m = 5.0
+depth_m = 4.0
+
+[[occupants]]
+id = 1
+
+[occupants.route]
+seed = 1
+start = [1.0, 1.0]
+random_falls = 2

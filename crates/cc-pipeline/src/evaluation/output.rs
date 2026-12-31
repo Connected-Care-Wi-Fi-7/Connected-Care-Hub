@@ -117,3 +117,33 @@ impl Drop for Staging {
         let _ = fs::remove_dir(&self.dir);
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::io::Write;
+
+    #[test]
+    fn interrupted_samples_and_publish_conflicts_leave_no_partial_export() {
+        let dir = std::env::temp_dir().join(format!("cc-staging-{}", std::process::id()));
+        fs::create_dir(&dir).unwrap();
+        {
+            let (_stage, mut samples, _summary) = Staging::create(&dir).unwrap();
+            writeln!(samples, "unfinished").unwrap();
+            assert!(!dir.join("samples.csv").exists());
+        }
+        assert_eq!(fs::read_dir(&dir).unwrap().count(), 0);
+        for name in ["samples.csv", "summary.csv"] {
+            let path = dir.join(name);
+            {
+                let (stage, _samples, _summary) = Staging::create(&dir).unwrap();
+                fs::write(&path, "concurrent result").unwrap();
+                assert!(stage.publish().is_err());
+            }
+            assert_eq!(fs::read_to_string(&path).unwrap(), "concurrent result");
+            assert_eq!(fs::read_dir(&dir).unwrap().count(), 1);
+            fs::remove_file(path).unwrap();
+        }
+        fs::remove_dir(dir).unwrap();
+    }
+}

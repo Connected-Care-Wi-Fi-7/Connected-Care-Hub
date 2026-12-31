@@ -137,3 +137,6 @@ fn invalid_thresholds_are_rejected_before_export() {
         assert!(!fixture.0.join("invalid").exists());
     }
 }
+
+#[path = "evaluation/failures.rs"]
+mod failures;

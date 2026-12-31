@@ -37,7 +37,7 @@ The dashboard is the Room map layout (#113): the room in the centre, status tile
 ### Alerts
 
 - The number of open alerts is above everything else. Its menu can mark all listed alerts except falls as seen. Alerts that Care hides stay open.
-- **Possible fall** is a card with the place and how long ago it happened. **Dismiss for now** moves it into the list and leaves it open. **Mark as seen** closes that one event. It makes no claim about the person's condition. A fall alert has no zone of its own, so the place is the zone the person was in when the alert arrived. It is left out when the person was in no zone.
+- **Possible fall** is a card with the place and how long ago it happened. **Dismiss for now** moves it into the list and leaves it open. **Mark as seen** closes that one event. It makes no claim about the person's condition. A fall alert has no zone of its own, so the place is the zone the person was in when the alert arrived. It is left out when the person was in no zone. #132 covers sending the zone with the alert.
 - **Other alerts** take one row each. The ones marked as seen follow under "Earlier".
 - **Not monitoring** appears when the feed is lost, with where and when a person was last seen. Ages use the viewer's own clock, so they keep counting after the session clock stops.
 
@@ -142,7 +142,7 @@ reduced_motion = true
 trail_frames = 20
 ```
 
-Press **F12** or choose **View → Theme tuning**. Edits preview immediately. Colour edits show in the Light appearance only, because the dark colours are fixed. **Save** writes only the ignored local TOML file. **Reload** reads it back. **Figma defaults** restores the built-in values in memory.
+Press **F12** or choose **View → Theme tuning**. Edits preview immediately. Colour edits show in the Light appearance only, because the dark colours are fixed. **Save** writes only the ignored local TOML file. **Reload** reads it back. **Figma defaults** restores the built-in values in memory. #133 covers replacing this window with text size and spacing presets.
 
 ## Adding a panel
 

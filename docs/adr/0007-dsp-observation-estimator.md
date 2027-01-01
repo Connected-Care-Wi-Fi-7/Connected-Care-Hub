@@ -2,7 +2,7 @@
 
 ## Status
 
-Accepted
+Superseded by [ADR 0009](0009-mdtrack-echo-extraction.md) for the default `cc-middleman` localisation path.
 
 ## Date
 

@@ -37,7 +37,7 @@ fn demo_config_in(dir: &Path) -> PathBuf {
                 return line.to_owned();
             };
             let path = match key {
-                "scene" | "space" | "layout" | "alerts" => {
+                "middleman" | "scene" | "space" | "layout" | "alerts" => {
                     config_dir.join(&value[..value.len() - 1])
                 }
                 "alert_log" | "undelivered_log" => dir.join(format!("{key}.jsonl")),
@@ -64,15 +64,13 @@ fn demo_config_runs_the_real_stages_and_reports_the_position_error() {
         .unwrap();
     let stdout = String::from_utf8_lossy(&output.stdout);
     assert!(output.status.success(), "{output:?}");
-    assert!(stdout.contains("frames: 600"), "{stdout}");
+    assert!(stdout.contains("frames: 58"), "{stdout}");
     assert!(
         stdout.contains("dsp") && stdout.contains("mapping"),
         "{stdout}"
     );
-    assert!(
-        stdout.contains("position error to the nearest scripted occupant: mean"),
-        "{stdout}"
-    );
+    assert!(stdout.contains("Within 1 m:"), "{stdout}");
+    assert!(stdout.contains("temporary threshold stub"), "{stdout}");
     assert!(stdout.contains("simulator-verified"), "{stdout}");
     assert!(stdout.contains("zone entry"), "{stdout}");
     let logged = fs::read_to_string(dir.join("alert_log.jsonl")).unwrap();

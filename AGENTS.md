@@ -10,15 +10,17 @@ Connected Care Wi-Fi 7 is a UCL COMP0016 team project with Intel. It is a Rust a
 
 **Current workspace**
 
-- `apps/viewer` (package `cc-viewer`): the Bevy app, split into plugins with a pipeline bridge fed by a fake source (see `docs/VIEWER.md`).
+- `apps/viewer` (package `cc-viewer`): the Bevy app, split into plugins with a pipeline bridge fed by a fake source or the local pipeline (see `docs/VIEWER.md`).
 - `crates/cc-core`: the shared data contracts, plug-in traits and plug-in config loader.
-- `crates/cc-mapping`: the room configuration and voxel grid.
-- `crates/cc-pipeline`: the headless stage wiring, latency metrics and runner, with fake stages for now (see `docs/PIPELINE.md`).
+- `crates/cc-middleman`: windowed mD-Track 3D echo extraction, floor localisation, Kalman/Hungarian multi-occupant tracking, and room configuration / voxel grid (see `crates/cc-middleman/README.md`).
+- `crates/cc-pipeline`: the headless stage wiring, latency metrics and runner, with fake stages and the real-stage demo path (see `docs/PIPELINE.md`).
 - `crates/cc-sim`: the scripted scene loader and synthetic CSI source (see `docs/SIMULATOR.md`).
 - `crates/cc-fall`: the temporary stub threshold fall classifier, to be replaced by the external collaborator's model (see `docs/FALL_CLASSIFIER.md`).
+- `crates/cc-alerts`: spatial zone rules, alert log and retrying alert delivery.
+- `crates/cc-dsp` and `crates/cc-mapping`: legacy single-occupant DSP and planar mapping crates superseded by `cc-middleman` (scheduled for removal).
 - `crates/cc-prompt-log`: developer tooling, not part of the pipeline. Writes the PR prompt summary from the logs that `scripts/prompt-log.py` adds to `ai-logs/` (see `docs/PROMPT_LOGGING.md`).
 
-`crates/cc-dsp` and `crates/cc-alerts` are wired into the end-to-end demo (see `docs/DEMO.md`). See `docs/ARCHITECTURE.md` for their responsibilities. The backlog lives in GitHub issues and the project board "Connected Care Wi-Fi 7".
+`crates/cc-sim`, `crates/cc-middleman`, `crates/cc-fall` and `crates/cc-alerts` are wired into the end-to-end demo (see `docs/DEMO.md`). See `docs/ARCHITECTURE.md` for their responsibilities. The backlog lives in GitHub issues and the project board "Connected Care Wi-Fi 7".
 
 ## Read before changing anything
 

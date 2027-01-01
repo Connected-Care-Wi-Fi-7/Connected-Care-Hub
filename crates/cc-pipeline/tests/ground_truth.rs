@@ -1,5 +1,5 @@
 use cc_core::{OccupancyState, PluginConfig};
-use cc_mapping::{SpaceConfig, VoxelGrid, VoxelGridError};
+use cc_middleman::{SpaceConfig, VoxelGrid, VoxelGridError};
 use cc_pipeline::{
     FakeOptions, GroundTruthError, PipelineOutput, SpawnGroundTruthError, ground_truth_occupancy,
     spawn_ground_truth,

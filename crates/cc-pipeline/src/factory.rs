@@ -7,7 +7,7 @@ use cc_core::{
     FallClassifier, FallClassifierSelection, PluginConfig, ThresholdFallSettingsError,
 };
 use cc_fall::ThresholdFallClassifier;
-use cc_mapping::{SpaceConfig, VoxelGrid, VoxelGridError};
+use cc_middleman::{SpaceConfig, VoxelGrid, VoxelGridError};
 use cc_sim::SimulatedSource;
 use thiserror::Error;
 

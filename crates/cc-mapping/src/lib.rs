@@ -1,5 +1,6 @@
-//! Spatial mapping and tracking for the Connected Care pipeline.
+//! Deprecated: replaced by `cc-middleman`.
 
+#![deprecated(note = "Replaced by cc-middleman.")]
 #![forbid(unsafe_code)]
 
 mod config;

@@ -1,3 +1,5 @@
+#![allow(deprecated)]
+
 use cc_mapping::{SpaceConfig, SpaceConfigError, SpaceConfigLoadError};
 
 #[test]

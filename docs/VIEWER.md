@@ -8,7 +8,7 @@ Run the native Bevy application from the repository root. Everything runs locall
 | `cargo run -p cc-viewer -- path/to/space.toml` | Same demo in a different configured space. |
 | `cargo run -p cc-viewer -- --pipeline config/ground-truth.example.toml` | The scripted walk through the local pipeline. Scene and space paths resolve relative to the pipeline file. This example uses a timer-based fake classifier, so the fall during walking is intentional. |
 | `cargo run -p cc-viewer -- --ground-truth config/viewer-walk.example.toml` | The 18-second walk from #96. It pauses for one second, walks at a steady pace and stops at the centre of a cell. `--ground-truth` is another name for `--pipeline`. |
-| `cargo run -p cc-viewer -- --pipeline config/demo.example.toml` | The end-to-end demo: simulated CSI through `cc-dsp`, the planar mapper, the threshold classifier and `cc-alerts`. See [DEMO.md](DEMO.md). |
+| `cargo run -p cc-viewer -- --pipeline config/demo.example.toml` | The end-to-end demo: simulated CSI through `cc-middleman`, the threshold classifier and `cc-alerts`. See [DEMO.md](DEMO.md). |
 | `cargo run -p cc-viewer -- --pipeline config/plugins.example.toml` | The headless runner's short fake session. An optional positional space chooses the viewport when the pipeline does not specify one. |
 | `cargo run -p cc-viewer -- --layout crates/cc-sim/layouts/one-receiver.toml` | Overlay configured receivers alongside the space's access points. When the real stages run, the plan and Current information use the router and receiver from the active simulation layout instead. |
 
@@ -55,7 +55,7 @@ Project coordinates are in metres with z up ([ADR 0002](adr/0002-shared-data-con
 
 A reactive window wakes for input and requests updates at approximately 60 Hz while focused and 30 Hz in the background. Track markers interpolate between measured positions without extrapolation. Long gaps, corrections and restarts reset the trail. Numeric positions, alarm timing and the session clock always use the source readings. Reduced motion disables interpolation and UI transitions and keeps urgent outlines steady.
 
-When the real stages lose a reflection, the plan shows the last measured position as a faded marker labelled “no reflection” for up to 2.1 seconds. This covers the [Doppler blind spot](DEMO.md#known-limits) in Long walk. The marker does not count as a live track or contribute to occupied cells, position error, fall detection or alerts.
+When `cc-middleman` misses detections on a confirmed track, the Kalman tracker coasts it with damped velocity for up to 450 ms, shown as a faded marker labelled `Track N · predicted` ([DEMO.md](DEMO.md#known-limits)). Predicted tracks do not contribute to occupied cells or zone-entry alerts.
 
 ## Design system
 

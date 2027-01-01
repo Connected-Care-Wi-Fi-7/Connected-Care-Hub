@@ -39,6 +39,9 @@ pub struct MappingOutput {
     pub diagnostics: FrameDiagnostics,
 }
 
+/// Default track ID for single-track estimates in legacy diagnostics.
+pub const ESTIMATED_TRACK_ID: u64 = 1;
+
 /// Where a track's height comes from.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub enum HeightSource {
@@ -48,12 +51,16 @@ pub enum HeightSource {
     /// Borrowed from the nearest scripted occupant, because the planar mapper
     /// cannot estimate height. Simulator only.
     Scripted,
+    /// Only floor coordinates were estimated.
+    Unknown,
 }
 
 /// Per-frame figures for display and comparison. They do not affect alerts.
 #[derive(Debug, Clone, Default)]
 pub struct FrameDiagnostics {
-    /// Scripted positions at the frame's capture time, when a scene is known.
+    /// Motion and echo measurements for windowed estimates only.
+    pub middleman: Option<cc_middleman::Diagnostics>,
+    /// Scripted positions at the estimate time, when a scene is known.
     pub ground_truth: Vec<Track>,
     /// Motion energy from the DSP stage. The pipeline copies it from the
     /// processed frame.
@@ -215,7 +222,7 @@ pub enum PipelineOutput {
 
 /// Asks a running pipeline to stop polling its source.
 #[derive(Debug, Clone, Default)]
-pub struct StopHandle(Arc<AtomicBool>);
+pub struct StopHandle(pub(crate) Arc<AtomicBool>);
 
 impl StopHandle {
     /// Stops the source; the other stages then drain their queues and exit.
@@ -318,6 +325,10 @@ impl RunningPipeline {
             match thread.join() {
                 Ok(Ok(outcome)) => {
                     stages.push((stage, outcome.latency.summary()));
+                    let mapping = outcome.mapping.summary();
+                    if mapping.count > 0 {
+                        stages.push((Stage::Mapping, mapping));
+                    }
                     last = outcome;
                 }
                 Ok(Err(error)) => {
@@ -384,7 +395,7 @@ pub fn spawn(
     let stop = StopHandle::default();
     let flag = Arc::clone(&stop.0);
 
-    let bodies: [(Stage, Box<dyn FnOnce() -> StageResult + Send>); 5] = [
+    let bodies: [Worker; 5] = [
         (
             Stage::Source,
             Box::new(move || run_source(source, raw_tx, &flag, options.idle_poll)),
@@ -433,6 +444,16 @@ pub fn spawn(
         ),
     ];
 
+    start_threads(stop, bodies, out_rx)
+}
+
+pub(crate) type Worker = (Stage, Box<dyn FnOnce() -> StageResult + Send>);
+
+pub(crate) fn start_threads<const N: usize>(
+    stop: StopHandle,
+    bodies: [Worker; N],
+    out_rx: Receiver<PipelineOutput>,
+) -> Result<(RunningPipeline, Receiver<PipelineOutput>), PipelineError> {
     let mut threads = Vec::with_capacity(bodies.len());
     for (stage, body) in bodies {
         let guard = StopOnExit(Arc::clone(&stop.0));

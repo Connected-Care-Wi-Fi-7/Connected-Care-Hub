@@ -6,10 +6,10 @@
 use std::path::PathBuf;
 
 use anyhow::{Context, Result, bail};
-use cc_core::{AlertKind, Track};
+use cc_core::{AlertKind, FallClassifierSelection, Track};
 use cc_pipeline::{
-    FakeAlertSink, FakeOptions, PipelineOptions, PipelineOutput, build_stages,
-    load_pipeline_config, real_stage_source, spawn, spawn_ground_truth, spawn_real_stages,
+    FakeAlertSink, FakeOptions, PipelineOptions, PipelineOutput, Simulation, build_stages,
+    load_pipeline_config, spawn, spawn_ground_truth,
 };
 use cc_sim::SimulatedSource;
 
@@ -45,18 +45,26 @@ fn main() -> Result<()> {
     let ((pipeline, outputs), verification) = match ground_truth {
         Some(mut inputs) => match inputs.real_stages.take() {
             Some(real) => {
-                let source = real_stage_source(
-                    inputs.scene,
-                    inputs.frame_rate_hz,
-                    inputs.seed,
-                    &real.layout,
-                )?
-                .with_frame_limit(frames);
+                let source = Simulation {
+                    scene: inputs.scene,
+                    rate_hz: inputs.frame_rate_hz,
+                    seed: inputs.seed,
+                    pacing: Default::default(),
+                    frame_limit: frames,
+                };
                 // The alert log records every alert; the console prints them below.
                 let sink = Box::new(FakeAlertSink::new());
+                let verification = match config.fall_classifier {
+                    FallClassifierSelection::Fake => {
+                        "mD-Track floor estimates are simulator-verified. Timings include window delay and unpaced processing. Fall classification is disabled."
+                    }
+                    FallClassifierSelection::Threshold(_) => {
+                        "mD-Track floor estimates are simulator-verified. Timings include window delay and unpaced processing. Fall alerts use the temporary threshold stub with scripted heights, not CSI."
+                    }
+                };
                 (
-                    spawn_real_stages(&config, &fakes, source, &inputs.space, &real, sink, None)?,
-                    "Real cc-dsp, cc-mapping and cc-alerts stages on simulated CSI: every figure is simulator-verified, not hardware-verified. Latency is measured during unpaced replay and does not represent a real-time run.",
+                    source.spawn(&config, &inputs.space, &real, sink, None)?,
+                    verification,
                 )
             }
             None => {
@@ -74,16 +82,22 @@ fn main() -> Result<()> {
         ),
     };
     let mut errors = Vec::new();
+    let mut score = None;
     for output in outputs {
         if let PipelineOutput::Frame {
             tracks,
             diagnostics,
             ..
         } = &output
-            && let [track] = tracks.as_slice()
             && diagnostics.estimated
         {
-            errors.extend(position_error(track, &diagnostics.ground_truth));
+            if let Some(window) = &diagnostics.middleman {
+                score
+                    .get_or_insert_with(cc_middleman::Score::default)
+                    .record(window, diagnostics.ground_truth.len());
+            } else if let [track] = tracks.as_slice() {
+                errors.extend(position_error(track, &diagnostics.ground_truth));
+            }
         }
         if let PipelineOutput::Alert(alert) = output {
             let kind = match alert.kind {
@@ -97,6 +111,9 @@ fn main() -> Result<()> {
     let report = pipeline.join()?;
     println!();
     println!("{report}");
+    if let Some(score) = score {
+        print!("{score}");
+    }
     if !errors.is_empty() {
         errors.sort_by(f64::total_cmp);
         let mean = errors.iter().sum::<f64>() / errors.len() as f64;

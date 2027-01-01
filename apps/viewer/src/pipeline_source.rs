@@ -18,7 +18,7 @@ use bevy::prelude::{
 };
 use cc_alerts::AlertsConfig;
 use cc_core::PluginConfig;
-use cc_mapping::SpaceConfig;
+use cc_middleman::{Hardware, SpaceConfig};
 use cc_pipeline::{
     FakeOptions, IngestClock, PipelineOptions, PipelineOutput, RealStagesInputs, RunningPipeline,
     Stages, StopHandle,
@@ -47,7 +47,7 @@ pub(crate) enum Launch {
     /// publishes alerts to the dashboard itself.
     RealStages {
         config: PluginConfig,
-        source: Box<SimulatedSource>,
+        source: Box<cc_pipeline::Simulation>,
         space: SpaceConfig,
         inputs: Box<RealStagesInputs>,
     },
@@ -94,15 +94,8 @@ impl Launch {
             } => {
                 let clock = IngestClock::default();
                 let sink = Box::new(sink.with_ingest_clock(clock.clone()));
-                let (pipeline, outputs) = cc_pipeline::spawn_real_stages(
-                    &config,
-                    &FakeOptions::default(),
-                    *source,
-                    &space,
-                    &inputs,
-                    sink,
-                    Some(clock),
-                )?;
+                let (pipeline, outputs) =
+                    source.spawn(&config, &space, &inputs, sink, Some(clock))?;
                 Ok((pipeline, outputs, None))
             }
             Self::Scripted {
@@ -139,14 +132,14 @@ struct Prepared(Launch, bridge::PipelineSender);
 /// raises a possible fall from the scripted fall.
 const EXAMPLE_PLUGINS: &str = include_str!("../../../config/viewer-walk.example.toml");
 
-/// Plug-ins, radio layout and alert zones for example scenes run through the
-/// real stages, the same files the demo config names.
+/// Plug-ins, receiver wiring, radio layout and alert zones for example scenes
+/// run through `cc-middleman`, the same files the demo config names.
 const DEMO_PLUGINS: &str = include_str!("../../../config/demo.example.toml");
-const DEMO_LAYOUT: &str = include_str!("../../../crates/cc-sim/layouts/demo-two-antenna.toml");
+const DEMO_MIDDLEMAN: &str = include_str!("../../../crates/cc-middleman/hardware.toml");
+const DEMO_LAYOUT: &str = include_str!("../../../crates/cc-sim/layouts/two-receivers.toml");
 const DEMO_ALERTS: &str = include_str!("../../../config/alerts.example.toml");
 
-/// Capture rate for the real stages. `cc-dsp` needs about 200 Hz to follow
-/// walking and falling without the phase wrapping between captures.
+/// Capture rate for `cc-middleman`. 200 Hz gives 25-packet windows every 50 ms.
 const REAL_STAGE_RATE_HZ: u64 = 200;
 
 /// Real-stage frames shown per second of capture time. The bridge presents
@@ -178,9 +171,33 @@ impl Plugin for PipelineSourcePlugin {
     }
 }
 
+/// Reuse the selected receiver installation when the user switches walks.
+#[derive(Resource)]
+pub(crate) struct MiddlemanConfig(PathBuf);
+
+impl MiddlemanConfig {
+    pub(crate) fn example(&self, scene: Scene, space: SpaceConfig) -> Result<Launch> {
+        let (config, inputs) = cc_pipeline::load_pipeline_config(&self.0)?;
+        let inputs = inputs.context("missing simulator settings")?;
+        let real = inputs.real_stages.context("missing estimator settings")?;
+        Ok(prepare_real(
+            config,
+            scene,
+            space,
+            inputs.frame_rate_hz,
+            inputs.seed,
+            real,
+        )?
+        .1)
+    }
+}
+
 /// Load the same config as the headless runner and start it after the window is ready.
 pub(crate) fn configure(app: &mut App, path: &Path, space: Option<&Path>) -> Result<SpaceConfig> {
     let (space, launch, name) = load(path, space)?;
+    if matches!(&launch, Launch::RealStages { .. }) {
+        app.insert_resource(MiddlemanConfig(path.to_owned()));
+    }
     install(app, launch, name);
     Ok(space)
 }
@@ -206,7 +223,7 @@ pub(crate) fn load(
                 inputs.seed,
                 real,
             )?;
-            return Ok((space, launch, "Real stages"));
+            return Ok((space, launch, "mD-Track 3D"));
         }
         let (space, launch) = prepare_scripted(
             config,
@@ -244,9 +261,9 @@ pub(crate) fn example(
     }
     let (config, _) = cc_pipeline::parse_pipeline_config(DEMO_PLUGINS)?;
     let inputs = RealStagesInputs {
+        middleman: Hardware::from_toml(DEMO_MIDDLEMAN)?,
         layout: RadioLayout::from_toml(DEMO_LAYOUT)?,
         alerts: AlertsConfig::from_toml(DEMO_ALERTS)?,
-        reflector_height_m: None,
         alert_log: logs.join("alerts.jsonl"),
         undelivered_log: logs.join("undelivered.jsonl"),
     };
@@ -268,8 +285,13 @@ fn prepare_real(
     inputs: RealStagesInputs,
 ) -> Result<(SpaceConfig, Launch)> {
     let space = limit_grid(space);
-    let source = cc_pipeline::real_stage_source(scene, rate_hz, seed, &inputs.layout)?
-        .with_pacing(Pacing::RealTime);
+    let source = cc_pipeline::Simulation {
+        scene,
+        rate_hz,
+        seed,
+        pacing: Pacing::RealTime,
+        frame_limit: None,
+    };
     let launch = Launch::RealStages {
         config,
         source: Box::new(source),
@@ -538,15 +560,15 @@ mod tests {
     }
 
     #[test]
-    fn fall_example_through_the_real_stages_raises_one_open_possible_fall() {
-        let logs = temp_logs("real-fall");
-        let fall =
-            Scene::from_toml(include_str!("../../../crates/cc-sim/scenes/fall.toml")).unwrap();
-        let launch = example(fall, example_space(), true, &logs).unwrap();
+    fn walk_example_through_middleman_raises_zone_entries_and_logs_alerts() {
+        let logs = temp_logs("real-walk");
+        let walk =
+            Scene::from_toml(include_str!("../../../crates/cc-sim/scenes/walk.toml")).unwrap();
+        let launch = example(walk, example_space(), true, &logs).unwrap();
         assert!(matches!(launch, Launch::RealStages { .. }));
         let mut app = App::new();
         app.add_plugins((BridgePlugin, AlertLogPlugin));
-        install(&mut app, launch, "Fall");
+        install(&mut app, launch, "Walk");
         let end = Instant::now() + Duration::from_secs(15);
         loop {
             app.update();
@@ -558,20 +580,20 @@ mod tests {
             thread::sleep(Duration::from_millis(5));
         }
         let stats = app.world().resource::<BridgeStats>();
-        // 3 s of capture at 200 Hz, shown at 30 Hz.
-        assert!((85..=95).contains(&stats.frames), "{} frames", stats.frames);
+        // 4 s of capture at 200 Hz gives 78 mD-Track updates at 20 Hz.
+        assert_eq!(stats.frames, 78, "{} frames", stats.frames);
         assert_eq!(stats.dropped, 0);
         let diagnostics = app.world().resource::<crate::bridge::LatestDiagnostics>();
         assert_eq!(
             diagnostics.frame.height_source,
             cc_pipeline::HeightSource::Scripted
         );
+        assert!(diagnostics.frame.middleman.is_some());
         let log = app.world().resource::<AlertLog>();
-        assert_eq!(log.unacknowledged_high(), 1);
-        assert_eq!(log.raised(), 1);
+        assert!(log.raised() >= 1);
         assert!(log.worst_latency().is_some());
         let written = std::fs::read_to_string(logs.join("alerts.jsonl")).unwrap();
-        assert_eq!(written.lines().count(), 1);
+        assert_eq!(written.lines().count() as u64, log.raised());
         let _ = std::fs::remove_dir_all(&logs);
     }
 
@@ -580,14 +602,14 @@ mod tests {
         let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../config/demo.example.toml");
         let (_, launch, name) = load(&path, None).unwrap();
         assert!(matches!(launch, Launch::RealStages { .. }));
-        assert_eq!(name, "Real stages");
+        assert_eq!(name, "mD-Track 3D");
     }
 
     #[test]
-    fn real_stage_examples_draw_the_alert_zones_and_the_receiver() {
-        let fall =
-            Scene::from_toml(include_str!("../../../crates/cc-sim/scenes/fall.toml")).unwrap();
-        let launch = example(fall, example_space(), true, &temp_logs("overlay")).unwrap();
+    fn real_stage_examples_draw_the_alert_zones_and_the_receivers() {
+        let walk =
+            Scene::from_toml(include_str!("../../../crates/cc-sim/scenes/walk.toml")).unwrap();
+        let launch = example(walk, example_space(), true, &temp_logs("overlay")).unwrap();
         let overlay = StageOverlay::of(&launch);
         let names: Vec<_> = overlay
             .zones
@@ -599,7 +621,10 @@ mod tests {
         let devices = overlay.devices.unwrap();
         assert_eq!(
             devices.receivers,
-            [("rx1".into(), bevy::prelude::Vec3::X * 3.0)]
+            [
+                ("rx1".into(), bevy::prelude::Vec3::X * 3.0),
+                ("rx2".into(), bevy::prelude::Vec3::NEG_Z * 3.0),
+            ]
         );
         assert_eq!(
             devices.access_points,

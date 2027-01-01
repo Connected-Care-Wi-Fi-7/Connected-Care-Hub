@@ -1,3 +1,5 @@
+#![allow(deprecated)]
+
 use cc_core::{CsiLayout, CsiTensor, OccupancyState, ProcessedFrame, ReflectionObservation};
 use cc_mapping::{
     PlanarMapper, PlanarMapperError, SpaceConfig, VoxelGrid, build_planar_occupancy_frame,

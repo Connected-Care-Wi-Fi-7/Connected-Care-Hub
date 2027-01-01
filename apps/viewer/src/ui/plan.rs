@@ -179,7 +179,13 @@ impl Plan {
             overlays::ray(&area, theme, projection, feed);
         }
         map_labels::show(ui, &area, theme, projection, feed, log, self);
-        self.tools(ui, theme, inner, panels);
+        self.tools(
+            ui,
+            theme,
+            inner,
+            panels,
+            feed.pipeline.frame.middleman.is_none(),
+        );
         scale_bar(&p, theme, inner, projection.scale);
 
         if mode == ViewMode::Engineering && inner.width() > theme.size.body * 32.0 {
@@ -215,16 +221,7 @@ impl Plan {
         let now = feed.time.elapsed_secs_f64();
         if let Some(selection) = self.selection {
             let point = match selection {
-                Selection::Track(id) => feed
-                    .trails
-                    .active
-                    .get(&id)
-                    .map(|t| t.position(now, theme))
-                    .or_else(|| {
-                        feed.trails
-                            .held_position()
-                            .filter(|_| id == cc_pipeline::ESTIMATED_TRACK_ID)
-                    }),
+                Selection::Track(id) => feed.trails.active.get(&id).map(|t| t.position(now, theme)),
                 Selection::AccessPoint(i) => feed.devices().access_points.get(i).map(|(_, p)| *p),
                 Selection::Receiver(i) => feed.devices().receivers.get(i).map(|(_, p)| *p),
             };
@@ -270,7 +267,14 @@ impl Plan {
         }
     }
 
-    fn tools(&mut self, ui: &Ui, theme: &Theme, rect: Rect, panels: &mut PanelVisibility) {
+    fn tools(
+        &mut self,
+        ui: &Ui,
+        theme: &Theme,
+        rect: Rect,
+        panels: &mut PanelVisibility,
+        show_ray: bool,
+    ) {
         let h = theme.control();
         let p = ui.painter();
         let title = if rect.width() > theme.size.body * 21.0 {
@@ -301,7 +305,9 @@ impl Plan {
             ui.checkbox(&mut self.cells, "Occupied cells");
             ui.checkbox(&mut self.trails, "Movement trails");
             ui.checkbox(&mut self.ghost, "Scripted position");
-            ui.checkbox(&mut self.ray, "Reflection ray");
+            if show_ray {
+                ui.checkbox(&mut self.ray, "Reflection ray");
+            }
             ui.checkbox(&mut self.zones, "Zones");
         });
         let (icon, label) = if panels.expanded {

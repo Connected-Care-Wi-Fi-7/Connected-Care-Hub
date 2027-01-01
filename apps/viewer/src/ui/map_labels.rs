@@ -1,7 +1,6 @@
 //! Diagram markers with short leaders and collision-aware label placement.
 
 use bevy_egui::egui::{self, Painter, Pos2, Rect, Sense, Shape, Stroke, StrokeKind, Ui, vec2};
-use cc_pipeline::ESTIMATED_TRACK_ID;
 
 use super::{
     Feed,
@@ -25,7 +24,7 @@ struct Mark {
 enum MarkStyle {
     Normal,
     Scripted,
-    Held,
+    Predicted,
 }
 
 pub(super) fn show(
@@ -50,15 +49,6 @@ pub(super) fn show(
                 style: MarkStyle::Scripted,
             });
         }
-    }
-    if let Some(point) = feed.trails.held_position() {
-        points.push(Mark {
-            position: projection.project(point),
-            selection: Some(Selection::Track(ESTIMATED_TRACK_ID)),
-            label: "no reflection".into(),
-            urgent: false,
-            style: MarkStyle::Held,
-        });
     }
     let trails = &feed.trails.active;
     for (&id, trail) in trails {
@@ -94,9 +84,13 @@ pub(super) fn show(
         points.push(Mark {
             position,
             selection: Some(Selection::Track(id)),
-            label: format!("Track {id}"),
+            label: feed.pipeline.track_label(id),
             urgent,
-            style: MarkStyle::Normal,
+            style: if feed.pipeline.predicted(id) {
+                MarkStyle::Predicted
+            } else {
+                MarkStyle::Normal
+            },
         });
     }
     for centre in feed
@@ -138,17 +132,6 @@ pub(super) fn show(
     points.retain(|point| bounds.contains(point.position));
     let marker_rect = |position| Rect::from_center_size(position, vec2(size, size));
     let mut occupied: Vec<_> = points.iter().map(|m| marker_rect(m.position)).collect();
-    // Reserve the warning first, even with ordinary labels hidden. The
-    // scripted ring still paints behind the last measured position.
-    if let Some(held) = points.iter().find(|m| m.style == MarkStyle::Held) {
-        label(
-            p,
-            theme,
-            held,
-            &mut occupied,
-            held.selection == plan.selection,
-        );
-    }
     for mark in &points {
         let target = marker_rect(mark.position);
         let selected = mark.selection.is_some() && mark.selection == plan.selection;
@@ -168,7 +151,7 @@ pub(super) fn show(
             }
         }
         marker(p, theme, mark, selected || hovered);
-        if mark.style != MarkStyle::Held && (plan.labels || selected || hovered) {
+        if plan.labels || selected || hovered {
             label(p, theme, mark, &mut occupied, selected);
         }
     }
@@ -218,7 +201,7 @@ fn marker(p: &Painter, t: &Theme, mark: &Mark, selected: bool) {
             Icon::Signal
         };
         icon.paint(p, c, size * 0.69, ink.egui());
-    } else if mark.style == MarkStyle::Held {
+    } else if mark.style == MarkStyle::Predicted {
         p.circle_filled(c, radius, t.surface.panel.egui());
         p.circle_filled(c, radius, ink.egui_alpha(42));
         p.circle_stroke(c, radius, Stroke::new(1.25, ink.egui_alpha(135)));
@@ -239,12 +222,32 @@ fn place(
     bounds: Rect,
     occupied: &[Rect],
 ) -> Option<Rect> {
-    let vertical = vec2(0.0, distance + size.y * 0.5);
-    let horizontal = vec2(distance + size.x * 0.5, 0.0);
-    [-vertical, vertical, horizontal, -horizontal]
-        .into_iter()
-        .map(|delta| Rect::from_center_size(c + delta, size))
-        .find(|r| bounds.contains_rect(*r) && occupied.iter().all(|other| !other.intersects(*r)))
+    let fits =
+        |r: &Rect| bounds.contains_rect(*r) && occupied.iter().all(|other| !other.intersects(*r));
+    for ring in [distance, distance + size.y + 6.0] {
+        let vertical = vec2(0.0, ring + size.y * 0.5);
+        let horizontal = vec2(ring + size.x * 0.5, 0.0);
+        let diag_x = ring * std::f32::consts::FRAC_1_SQRT_2 + size.x * 0.5;
+        let diag_y = ring * std::f32::consts::FRAC_1_SQRT_2 + size.y * 0.5;
+        let candidates = [
+            -vertical,
+            vertical,
+            horizontal,
+            -horizontal,
+            vec2(diag_x, -diag_y),
+            vec2(-diag_x, -diag_y),
+            vec2(diag_x, diag_y),
+            vec2(-diag_x, diag_y),
+        ];
+        if let Some(rect) = candidates
+            .into_iter()
+            .map(|delta| Rect::from_center_size(c + delta, size))
+            .find(fits)
+        {
+            return Some(rect);
+        }
+    }
+    None
 }
 
 fn label(p: &Painter, t: &Theme, mark: &Mark, occupied: &mut Vec<Rect>, selected: bool) {
@@ -261,12 +264,9 @@ fn label(p: &Painter, t: &Theme, mark: &Mark, occupied: &mut Vec<Rect>, selected
     };
     let text = p.layout_no_wrap(mark.label.clone(), t.strong(TypeStep::Meta), ink.egui());
     let body = t.size.body;
-    let track = if let Some(Selection::Track(id)) = mark.selection
-        && mark.style != MarkStyle::Held
-    {
-        Some(id)
-    } else {
-        None
+    let track = match mark.selection {
+        Some(Selection::Track(id)) => Some(id),
+        _ => None,
     };
     let dot = if track.is_some() && !solid { body } else { 0.0 };
     let size = text.size() + vec2(body * 1.35 + dot, body * 0.6);
@@ -324,5 +324,23 @@ mod tests {
         assert!(bounds.contains_rect(result));
         assert!(!result.intersects(taken));
         assert!(place(point, vec2(300., 24.), 28., bounds, &[]).is_none());
+    }
+
+    #[test]
+    fn place_uses_diagonals_and_outer_ring_when_cardinals_are_crowded() {
+        let bounds = Rect::from_min_size(Pos2::ZERO, vec2(400., 300.));
+        let point = egui::pos2(200., 150.);
+        let size = vec2(110., 24.);
+        let d = 28.;
+        // Block all four cardinal positions.
+        let cardinals = [
+            Rect::from_center_size(point + vec2(0., -(d + size.y * 0.5)), size),
+            Rect::from_center_size(point + vec2(0., d + size.y * 0.5), size),
+            Rect::from_center_size(point + vec2(d + size.x * 0.5, 0.), size),
+            Rect::from_center_size(point + vec2(-(d + size.x * 0.5), 0.), size),
+        ];
+        let placed = place(point, size, d, bounds, &cardinals).unwrap();
+        assert!(bounds.contains_rect(placed));
+        assert!(cardinals.iter().all(|r| !r.intersects(placed)));
     }
 }

@@ -45,8 +45,10 @@ pub(super) struct LastSeen {
 impl LastSeen {
     /// Reads the newest positions. Call once per frame.
     pub(super) fn observe(&mut self, feed: &Feed, now: f64) {
-        if feed.occupancy.0.is_none() {
-            // A new session has started.
+        // A new session has started. A failed replay also clears the
+        // occupancy, but that is when the last place matters most.
+        let failed = matches!(feed.stats.replay, ReplayStatus::Failed(_));
+        if feed.occupancy.0.is_none() && !failed {
             *self = Self::default();
         }
         let people = people(feed);

@@ -268,6 +268,29 @@ fn a_lost_feed_says_it_is_not_monitoring_and_where_the_person_was() {
 }
 
 #[test]
+fn a_failed_replay_still_says_where_the_person_was_last_seen() {
+    let mut h = room_map(1280., 760.);
+    settle(&mut h);
+    // The bridge clears the occupancy when a replay fails.
+    let world = h.app.world_mut();
+    let mut stats = world.resource_mut::<BridgeStats>();
+    stats.connected = false;
+    stats.replay = crate::bridge::ReplayStatus::Failed("the replay stopped".into());
+    world.resource_mut::<LatestOccupancy>().0 = None;
+    wait(&mut h, 12);
+    let labels = settle(&mut h);
+    for text in ["Not monitoring", "Last seen: Bed, 12 s ago"] {
+        assert!(has(&labels, text), "missing {text}: {labels:?}");
+    }
+    assert!(!has(&labels, "Nobody seen in this session."));
+    // Starting another scenario is a new session, which forgets the place.
+    let mut stats = h.app.world_mut().resource_mut::<BridgeStats>();
+    stats.replay = crate::bridge::ReplayStatus::Playing;
+    let labels = settle(&mut h);
+    assert!(has(&labels, "Nobody seen in this session."), "{labels:?}");
+}
+
+#[test]
 fn text_and_panels_grow_on_a_large_screen() {
     let sizes = [(1280., 760.), (1920., 1080.)].map(|(width, height)| {
         let mut h = room_map(width, height);

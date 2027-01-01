@@ -1,3 +1,5 @@
+//! Deprecated: replaced by `cc-middleman`.
+#![deprecated(note = "Replaced by cc-middleman.")]
 #![forbid(unsafe_code)]
 
 mod background_remover;

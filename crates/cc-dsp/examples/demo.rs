@@ -1,4 +1,5 @@
 //! Run with `cargo run -p cc-dsp --features heatmaps --example demo` from the workspace root.
+#![allow(deprecated)]
 #![forbid(unsafe_code)]
 
 use anyhow::{Context, ensure};

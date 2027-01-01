@@ -586,7 +586,7 @@ mod tests {
         let diagnostics = app.world().resource::<crate::bridge::LatestDiagnostics>();
         assert_eq!(
             diagnostics.frame.height_source,
-            cc_pipeline::HeightSource::Unknown
+            cc_pipeline::HeightSource::Scripted
         );
         assert!(diagnostics.frame.middleman.is_some());
         let log = app.world().resource::<AlertLog>();

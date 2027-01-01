@@ -267,10 +267,11 @@ fn estimate(ui: &mut Ui, theme: &Theme, feed: &Feed) {
     );
     ui.label(widgets::muted(
         theme,
-        if feed.pipeline.frame.middleman.is_some() {
-            "Simulator-verified · height unknown"
-        } else {
-            "Simulator-verified · height: scripted"
+        match feed.pipeline.frame.height_source {
+            cc_pipeline::HeightSource::Unknown => "Simulator-verified · height unknown",
+            cc_pipeline::HeightSource::Scripted | cc_pipeline::HeightSource::Mapped => {
+                "Simulator-verified · height: scripted"
+            }
         },
     ));
 }

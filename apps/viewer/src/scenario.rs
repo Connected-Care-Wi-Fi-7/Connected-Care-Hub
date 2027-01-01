@@ -467,7 +467,7 @@ mod tests {
         };
         assert_eq!(
             height(&app),
-            HeightSource::Unknown,
+            HeightSource::Scripted,
             "examples start estimated"
         );
         let estimated = |app: &App| app.world().resource::<LatestDiagnostics>().frame.estimated;

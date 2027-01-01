@@ -10,7 +10,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-use cc_core::AlertSink;
+use cc_core::{AlertSink, CsiLayout, CsiTensor, FallClassifier, ProcessedFrame};
 use cc_middleman::{Hardware, Poll, SpaceConfig, Update, VoxelGrid, build_planar_occupancy_frame};
 use cc_sim::{Scene, SimulatedSource, recording::Pacing};
 
@@ -24,11 +24,13 @@ use crate::{
     stages::{StageOutcome, Timed, run_alerts},
 };
 
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn spawn(
     sim: Simulation,
     wiring: Hardware,
     space: &SpaceConfig,
     inputs: &RealStagesInputs,
+    mut classifier: Option<Box<dyn FallClassifier>>,
     sink: Box<dyn AlertSink>,
     clock: Option<IngestClock>,
 ) -> Result<(RunningPipeline, Receiver<PipelineOutput>), SpawnRealStagesError> {
@@ -74,6 +76,16 @@ pub(crate) fn spawn(
     let (out, outputs) = sync_channel(options.channel_capacity);
     let stop = StopHandle::default();
     let flag = Arc::clone(&stop.0);
+    let empty_signals = CsiTensor::new(
+        &CsiLayout {
+            tx_count: 0,
+            rx_count: 0,
+            subcarrier_indices: Vec::new(),
+        },
+        Vec::new(),
+    )
+    .map_err(cc_middleman::Error::Invalid)?;
+    let scripted_height = classifier.is_some();
     let localise: Worker = (
         Stage::Dsp,
         Box::new(move || {
@@ -95,7 +107,7 @@ pub(crate) fn spawn(
                     Poll::Update(update) => update,
                 };
                 let time = update.frame.timestamp_ns;
-                let timings = StageTimings {
+                let mut timings = StageTimings {
                     dsp: update.extraction,
                     mapping: update.localisation,
                     ..Default::default()
@@ -106,16 +118,35 @@ pub(crate) fn spawn(
                     Pacing::RealTime => origin + Duration::from_nanos(time),
                     Pacing::AsFastAsPossible => started - update.window_delay,
                 };
-                let mapped = snapshot(update, &scene, &grid)?;
+                let mapped = snapshot(update, &scene, &grid, scripted_height)?;
+                let events = if let Some(classifier) = classifier.as_mut() {
+                    let classify_started = Instant::now();
+                    // The temporary threshold fall stub inspects track heights only.
+                    let frame = ProcessedFrame {
+                        captured_at_ns: time,
+                        signals: empty_signals.clone(),
+                        motion_energy: None,
+                        reflections: Vec::new(),
+                    };
+                    let events = classifier.classify(&frame, &mapped.tracks).map_err(|e| {
+                        PipelineError::Stage {
+                            stage: Stage::Classifier,
+                            source: StageError(Box::new(e)),
+                        }
+                    })?;
+                    timings.classifier = classify_started.elapsed();
+                    events
+                } else {
+                    Vec::new()
+                };
                 outcome.latency.record(timings.dsp);
                 outcome.mapping.record(timings.mapping);
-                // No measured height is available to the threshold fall stub.
                 if tx
                     .send(Timed {
                         seq,
                         ingested_at,
                         timings,
-                        item: (mapped, Vec::new()),
+                        item: (mapped, events),
                     })
                     .is_err()
                 {
@@ -132,7 +163,11 @@ pub(crate) fn spawn(
             run_alerts(
                 rx,
                 out,
-                Box::new(move |tracks, _| Ok(rules.on_tracks(tracks))),
+                Box::new(move |tracks, events| {
+                    let mut alerts = rules.on_tracks(tracks);
+                    alerts.extend(events.iter().map(|event| rules.on_fall(event)));
+                    Ok(alerts)
+                }),
                 Box::new(FakeAuxSensor),
                 sink,
                 clock,
@@ -147,26 +182,42 @@ fn snapshot(
     update: Update,
     scene: &Scene,
     grid: &VoxelGrid,
+    scripted_height: bool,
 ) -> Result<MappingOutput, PipelineError> {
     let time = update.frame.timestamp_ns;
-    let truth = scripted_tracks(scene, time)
-        .ok_or_else(|| PipelineError::Stage {
-            stage: Stage::Mapping,
-            source: StageError("estimate outside scene".into()),
-        })?
-        .into_iter()
-        .map(|(track, _)| track)
-        .collect::<Vec<_>>();
+    let scripted = scripted_tracks(scene, time).ok_or_else(|| PipelineError::Stage {
+        stage: Stage::Mapping,
+        source: StageError("estimate outside scene".into()),
+    })?;
+    let truth: Vec<_> = scripted.iter().map(|(track, _)| track.clone()).collect();
     let occupancy = update
         .frame
         .occupancy(|points, t| build_planar_occupancy_frame(grid, points, t));
-    let (tracks, diagnostics) = update.into_view(&truth);
+    let (mut tracks, diagnostics) = update.into_view(&truth);
+    if scripted_height {
+        // Simulator-only bridge for the temporary threshold fall stub: borrow
+        // half the nearest scripted occupant's height so the demo fall card
+        // stays active until the collaborator's CSI fall model lands.
+        for track in &mut tracks {
+            let distance = |other: &cc_core::Track| {
+                (other.position.x - track.position.x).hypot(other.position.y - track.position.y)
+            };
+            track.position.z = scripted
+                .iter()
+                .min_by(|(a, _), (b, _)| distance(a).total_cmp(&distance(b)))
+                .map(|(_, height)| *height / 2.0);
+        }
+    }
     Ok(MappingOutput {
         occupancy,
         tracks,
         diagnostics: FrameDiagnostics {
             ground_truth: truth,
-            height_source: HeightSource::Unknown,
+            height_source: if scripted_height {
+                HeightSource::Scripted
+            } else {
+                HeightSource::Unknown
+            },
             estimated: true,
             middleman: Some(diagnostics),
             ..Default::default()

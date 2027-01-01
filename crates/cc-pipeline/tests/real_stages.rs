@@ -128,7 +128,7 @@ fn walk_produces_estimated_tracks_near_the_scripted_position() {
             unreachable!()
         };
         assert_eq!(diagnostics.ground_truth.len(), 1);
-        assert_eq!(diagnostics.height_source, HeightSource::Unknown);
+        assert_eq!(diagnostics.height_source, HeightSource::Scripted);
         assert!(diagnostics.estimated);
         assert!(diagnostics.middleman.is_some());
         assert!(timings.end_to_end > timings.dsp);
@@ -137,7 +137,7 @@ fn walk_produces_estimated_tracks_near_the_scripted_position() {
             .as_ref()
             .and_then(|d| d.mean_error_m())
         {
-            assert!(tracks.iter().all(|t| t.position.z.is_none()));
+            assert!(tracks.iter().all(|t| t.position.z.is_some()));
             errors.push(error);
         }
     }
@@ -183,4 +183,10 @@ fn two_occupants_tracks_both_walkers_without_id_switches() {
 fn scripted_fall_and_sit_behave_as_expected() {
     assert_eq!(possible_falls(&run_scripted("fall")), 1, "scripted fall");
     assert_eq!(possible_falls(&run_scripted("sit")), 0, "scripted sit");
+}
+
+#[test]
+fn estimated_fall_and_sit_behave_as_expected() {
+    assert_eq!(possible_falls(&run("fall").1), 1, "estimated fall");
+    assert_eq!(possible_falls(&run("sit").1), 0, "estimated sit");
 }

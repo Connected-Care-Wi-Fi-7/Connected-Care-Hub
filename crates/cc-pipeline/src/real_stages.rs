@@ -3,7 +3,10 @@
 use std::sync::mpsc::Receiver;
 
 use cc_alerts::AlertRulesError;
-use cc_core::{AlertSink, PluginConfig};
+use cc_core::{
+    AlertSink, FallClassifier, FallClassifierSelection, PluginConfig, ThresholdFallSettingsError,
+};
+use cc_fall::ThresholdFallClassifier;
 use cc_middleman::SpaceConfig;
 use cc_sim::{InvalidFrameRate, Scene, recording::Pacing};
 use thiserror::Error;
@@ -33,8 +36,8 @@ impl Simulation {
     /// Start windowed mD-Track localisation and alert delivery on simulated CSI.
     ///
     /// # Errors
-    /// Returns an error if the fall classifier is not `"fake"`, or if the
-    /// receiver wiring, space, simulator or alert logs cannot be initialised.
+    /// Returns an error if the fall classifier settings, receiver wiring, space,
+    /// simulator or alert logs cannot be initialised.
     pub fn spawn(
         self,
         config: &PluginConfig,
@@ -43,13 +46,22 @@ impl Simulation {
         sink: Box<dyn AlertSink>,
         clock: Option<IngestClock>,
     ) -> Result<(RunningPipeline, Receiver<PipelineOutput>), SpawnRealStagesError> {
-        if !matches!(
-            config.fall_classifier,
-            cc_core::FallClassifierSelection::Fake
-        ) {
-            return Err(SpawnRealStagesError::HeightUnavailable);
-        }
-        crate::localisation::spawn(self, inputs.middleman.clone(), space, inputs, sink, clock)
+        let classifier: Option<Box<dyn FallClassifier>> = match config.fall_classifier {
+            FallClassifierSelection::Fake => None,
+            // TEMPORARY stub until the collaborator's fall model is integrated.
+            FallClassifierSelection::Threshold(settings) => {
+                Some(Box::new(ThresholdFallClassifier::new(settings)?))
+            }
+        };
+        crate::localisation::spawn(
+            self,
+            inputs.middleman.clone(),
+            space,
+            inputs,
+            classifier,
+            sink,
+            clock,
+        )
     }
 }
 
@@ -59,9 +71,9 @@ pub enum SpawnRealStagesError {
     /// The mD-Track installation could not be loaded or validated.
     #[error(transparent)]
     Middleman(#[from] cc_middleman::Error),
-    /// Floor estimates cannot supply the threshold fall classifier.
-    #[error("mD-Track requires fall_classifier = \"fake\"")]
-    HeightUnavailable,
+    /// The threshold fall classifier settings are invalid.
+    #[error(transparent)]
+    ThresholdFall(#[from] ThresholdFallSettingsError),
     /// The frame rate is invalid.
     #[error(transparent)]
     FrameRate(#[from] InvalidFrameRate),

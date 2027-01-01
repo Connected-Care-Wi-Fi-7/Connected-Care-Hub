@@ -9,6 +9,7 @@ const CONFIRMATIONS: u32 = 3;
 const MATCH_M: f64 = 0.55;
 const ISOLATED_M: f64 = 0.30;
 const EXPIRE_NS: u64 = 450_000_000;
+const COAST_DAMPING_PER_S: f64 = 5.0;
 const ACCELERATION_STD_M_S2: f64 = 2.0;
 const POSITION_STD_M: f64 = 0.06;
 
@@ -101,6 +102,15 @@ impl Tracker {
                 last_seen_ns: time_ns,
                 hits: 1,
             });
+        }
+
+        // Damp velocity on unmatched steps so a stopping occupant settles
+        // instead of sliding at full speed until expiry.
+        let decay = (-COAST_DAMPING_PER_S * dt).exp();
+        for target in &mut self.active {
+            if target.last_seen_ns != time_ns {
+                target.velocity *= decay;
+            }
         }
 
         // A tentative track needs consecutive hits. A confirmed one can coast briefly.

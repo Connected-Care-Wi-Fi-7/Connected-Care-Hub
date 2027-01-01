@@ -73,6 +73,28 @@ fn coasts_confirmed_track_and_expires_after_timeout() {
 }
 
 #[test]
+fn damps_velocity_while_coasting() {
+    let mut tracker = Tracker::default();
+    for i in 1..=3_u64 {
+        tracker.update(
+            i * STEP_NS,
+            det(vec![DVec2::new(1.0 + 0.06 * i as f64, 1.0)]),
+        );
+    }
+    let seen_ns = 3 * STEP_NS;
+    let first = tracker.update(seen_ns + STEP_NS, det(vec![]));
+    let mut prev_speed = first[0].velocity_m_s.length();
+    assert!(prev_speed > 0.0);
+
+    for step in 2..=8_u64 {
+        let estimates = tracker.update(seen_ns + step * STEP_NS, det(vec![]));
+        let speed = estimates[0].velocity_m_s.length();
+        assert!(speed < prev_speed, "step {step} should damp speed");
+        prev_speed = speed;
+    }
+}
+
+#[test]
 fn accepts_isolated_detection_only_for_unmatched_confirmed_track() {
     let mut tracker = Tracker::default();
     // Isolated detection alone never starts a new track.

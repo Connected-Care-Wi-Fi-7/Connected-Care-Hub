@@ -1,0 +1,23 @@
+# Map physical antennas 0 and 1 to the rx indices of each source's CsiFrame.
+# Each receiver has a separate stream. TX index 0 is the only stream.
+# Positions below are reference values, in metres, for the supplied example.
+# Edit the source layout to move a radio. The active geometry comes from there.
+#
+# ../cc-sim/layouts/two-receivers.toml
+# router = [0.0, 0.0, 1.0]
+# centre = 6025 MHz, bandwidth = 160 MHz, tones = -1008 to 1008 in steps of 8
+# spacing per tone index = 78125 Hz, captures per second = 200
+# ../../config/space.example.toml
+# origin = [0.0, 0.0, 0.0], size = [5.0, 4.0, 2.5]
+
+[[receivers]]
+id = "rx1"
+chains = [0, 1]
+# antenna 0 = [3.00, 0.00, 1.00]
+# antenna 1 = [3.02, 0.00, 1.00] (2 cm at 0 degrees)
+
+[[receivers]]
+id = "rx2"
+chains = [0, 1]
+# antenna 0 = [0.00, 3.00, 1.00]
+# antenna 1 = [0.00, 3.02, 1.00] (2 cm at 90 degrees)

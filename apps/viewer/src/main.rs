@@ -29,7 +29,7 @@ use bevy::{
     window::WindowResizeConstraints,
     winit::{UpdateMode, WinitSettings},
 };
-use cc_mapping::SpaceConfig;
+use cc_middleman::SpaceConfig;
 
 /// Space config the viewer loads when none is given on the command line.
 const DEFAULT_SPACE: &str = "config/space.example.toml";

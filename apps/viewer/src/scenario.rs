@@ -8,7 +8,7 @@ use std::{
 
 use anyhow::{Context as _, Result, ensure};
 use bevy::prelude::{App, IntoScheduleConfigs, Plugin, PreUpdate, Resource, World, error};
-use cc_mapping::{SpaceConfig, VoxelGrid};
+use cc_middleman::{SpaceConfig, VoxelGrid};
 use cc_sim::Scene;
 
 use crate::{
@@ -334,12 +334,18 @@ fn launch(world: &mut World, choice: Scenario, scenarios: &Scenarios) -> Result<
                 scenarios.fits(choice) && fits_space(&scene, &scenarios.space),
                 "{name}: {DOES_NOT_FIT}"
             );
-            let launch = pipeline_source::example(
-                scene,
-                scenarios.space.clone(),
-                scenarios.estimated,
-                &scenarios.logs,
-            )?;
+            let launch = if scenarios.estimated
+                && let Some(config) = world.get_resource::<pipeline_source::MiddlemanConfig>()
+            {
+                config.example(scene, scenarios.space.clone())?
+            } else {
+                pipeline_source::example(
+                    scene,
+                    scenarios.space.clone(),
+                    scenarios.estimated,
+                    &scenarios.logs,
+                )?
+            };
             pipeline_source::queue(world, launch, name);
         }
     }
@@ -461,7 +467,7 @@ mod tests {
         };
         assert_eq!(
             height(&app),
-            HeightSource::Scripted,
+            HeightSource::Unknown,
             "examples start estimated"
         );
         let estimated = |app: &App| app.world().resource::<LatestDiagnostics>().frame.estimated;

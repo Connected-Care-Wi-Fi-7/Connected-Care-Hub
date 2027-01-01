@@ -6,7 +6,7 @@ use std::time::Duration;
 
 use bevy::prelude::*;
 use cc_core::{OccupancyGrid, OccupancyState};
-use cc_mapping::SpaceConfig;
+use cc_middleman::SpaceConfig;
 use cc_pipeline::ESTIMATED_TRACK_ID;
 
 use crate::{
@@ -321,6 +321,7 @@ fn update_trails(
     if tracks.is_changed() {
         if tracks.0.is_empty()
             && diagnostics.estimated()
+            && diagnostics.frame.middleman.is_none()
             && diagnostics.frame.reflections.is_empty()
             && let Some(frame) = &occupancy.0
         {
@@ -477,7 +478,7 @@ access_points = [[11.0, 1.0, 6.5]]
     #[test]
     fn person_markers_follow_every_centroid_and_hide_for_empty_frames() {
         use crate::{bridge::PipelineOutput, fake_source::frame_outputs};
-        use cc_mapping::VoxelGrid;
+        use cc_middleman::VoxelGrid;
 
         let space =
             SpaceConfig::from_toml(include_str!("../../../config/space.example.toml")).unwrap();

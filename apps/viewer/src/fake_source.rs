@@ -13,7 +13,7 @@ use bevy::prelude::*;
 use cc_core::{
     Alert, AlertKind, AlertSink, OccupancyFrame, OccupancyGrid, OccupancyState, Position, Track,
 };
-use cc_mapping::{SpaceConfig, VoxelGrid, VoxelGridError};
+use cc_middleman::{SpaceConfig, VoxelGrid, VoxelGridError};
 
 use crate::bridge::{self, FeedName, PipelineOutput, PipelineSender, SendError};
 use crate::dashboard_sink::{DEFAULT_DISPLAY_TIMEOUT, DashboardSink};

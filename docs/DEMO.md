@@ -30,6 +30,7 @@ Use **View → Scenario** in the viewer. The example scenes run through the real
 | Sit down | The estimate stops while the occupant is still (see limits). |
 | Two occupants | One estimate only (see limits). |
 | Random walk | A minute of generated walking; the estimate should follow the scripted ring around the room. |
+| Random walk with falls | 90 s of generated walking with two falls, at about 12 s and 65 s for seed 1. Each raises one possible-fall card; the occupant gets up after 5 s and walks on. One card per fall is checked for seed 1 only: with **New seed**, `cc-dsp` can lose the track and miss a fall until #142 lands. |
 | Walk, stop, walk | The estimate disappears during the 30 s stop and comes back when the occupant walks again (see limits). |
 | One still, one walking | One estimate only, as with Two occupants (see limits). |
 

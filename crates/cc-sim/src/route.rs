@@ -12,6 +12,16 @@ pub(crate) const STEP_MS: u64 = 50;
 const WANDER_MS: (f64, f64) = (2_000.0, 6_000.0);
 /// Largest share of the turn rate used for gentle wandering curves.
 const WANDER_TURN_SHARE: f64 = 0.4;
+/// How long a random fall keeps the occupant on the floor before they get up.
+const RANDOM_DOWN_MS: u64 = 5_000;
+/// Walking time kept clear before and after each random fall, so the
+/// occupant is moving when they fall and the classifier's cooldown has passed.
+const RANDOM_FALL_GAP_MS: u64 = 3_000;
+/// Draws tried for each random fall before giving up.
+const RANDOM_FALL_TRIES: usize = 1_000;
+/// Mixed into the route seed for the random fall times, so they do not
+/// change the walk's own draws.
+const FALL_STREAM: u64 = 0xfa11;
 
 /// The floor area a generated route must stay in, from the floor corner at (0, 0).
 #[derive(Debug, Deserialize)]
@@ -47,6 +57,10 @@ pub(crate) struct RouteConfig {
     max_turn_rate_deg_s: f64,
     #[serde(default)]
     stops: Vec<Stop>,
+    #[serde(default)]
+    falls: Vec<Fall>,
+    #[serde(default)]
+    random_falls: u32,
 }
 
 /// A period in which the occupant stands still.
@@ -57,6 +71,117 @@ struct Stop {
     duration_ms: u64,
 }
 
+/// A fall: the occupant halts, drops to the floor with a small slide, stays
+/// down and then gets back up. The defaults match `fall.toml`.
+#[derive(Clone, Copy, Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct Fall {
+    start_ms: u64,
+    #[serde(default = "default_fall_ms")]
+    fall_ms: u64,
+    /// Time on the floor; `None` stays down until the scene ends.
+    down_ms: Option<u64>,
+    #[serde(default = "default_rise_ms")]
+    rise_ms: u64,
+    #[serde(default = "default_shift")]
+    shift_m: f64,
+    #[serde(default = "default_low_height")]
+    low_height_m: f64,
+}
+
+impl Fall {
+    /// A random fall at `start_ms` with the default shape.
+    fn random(start_ms: u64) -> Self {
+        Self {
+            start_ms,
+            fall_ms: default_fall_ms(),
+            down_ms: Some(RANDOM_DOWN_MS),
+            rise_ms: default_rise_ms(),
+            shift_m: default_shift(),
+            low_height_m: default_low_height(),
+        }
+    }
+
+    /// When the drop ends and the occupant lands.
+    fn landed_ms(&self) -> u64 {
+        self.start_ms.saturating_add(self.fall_ms)
+    }
+
+    /// When the occupant is standing again, or `None` if they stay down.
+    fn standing_ms(&self) -> Option<u64> {
+        let down = self.down_ms?;
+        Some(
+            self.landed_ms()
+                .saturating_add(down)
+                .saturating_add(self.rise_ms),
+        )
+    }
+
+    /// The times at which the fall changes phase.
+    fn boundaries(&self) -> impl Iterator<Item = u64> {
+        let up = self
+            .down_ms
+            .map(|down| self.landed_ms().saturating_add(down));
+        [
+            Some(self.start_ms),
+            Some(self.landed_ms()),
+            up,
+            self.standing_ms(),
+        ]
+        .into_iter()
+        .flatten()
+    }
+
+    /// The occupant's height at `time_ms`, or `None` outside the fall.
+    fn height_at(&self, time_ms: u64, standing_m: f64) -> Option<f64> {
+        let blend = |from: f64, to: f64, done: u64, total: u64| {
+            from + (to - from) * done as f64 / total as f64
+        };
+        let low = self.low_height_m;
+        if time_ms < self.start_ms || self.standing_ms().is_some_and(|end| time_ms > end) {
+            return None;
+        }
+        if time_ms < self.landed_ms() {
+            return Some(blend(
+                standing_m,
+                low,
+                time_ms - self.start_ms,
+                self.fall_ms,
+            ));
+        }
+        let rise_start = self.down_ms.map(|down| self.landed_ms() + down);
+        Some(match rise_start {
+            Some(rise) if time_ms > rise => blend(low, standing_m, time_ms - rise, self.rise_ms),
+            _ => low,
+        })
+    }
+}
+
+/// When a generated fall starts and when its drop ends, in milliseconds.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct FallTimes {
+    pub(crate) start_ms: u64,
+    pub(crate) landed_ms: u64,
+}
+
+/// A generated route: its keyframes and the falls in it.
+pub(crate) struct Generated {
+    pub(crate) keyframes: Vec<Keyframe>,
+    pub(crate) falls: Vec<FallTimes>,
+}
+
+fn default_fall_ms() -> u64 {
+    250
+}
+fn default_rise_ms() -> u64 {
+    2_000
+}
+fn default_shift() -> f64 {
+    0.5
+}
+fn default_low_height() -> f64 {
+    0.25
+}
 fn default_height() -> f64 {
     1.75
 }
@@ -146,7 +271,84 @@ impl RouteConfig {
             }
             previous_end = end.unwrap_or(duration_ms);
         }
+        if self.random_falls > 0 && !self.falls.is_empty() {
+            return Err("use either falls or random_falls, not both");
+        }
         Ok(())
+    }
+
+    /// Checks the shape of each fall and that it ends inside the scene.
+    fn validate_falls(&self, falls: &[Fall], duration_ms: u64) -> Result<(), &'static str> {
+        for fall in falls {
+            if fall.fall_ms == 0 || fall.rise_ms == 0 {
+                return Err("fall_ms and rise_ms must be greater than zero");
+            }
+            if !fall.shift_m.is_finite() || fall.shift_m < 0.0 {
+                return Err("shift_m must be finite and not negative");
+            }
+            if !(fall.low_height_m.is_finite()
+                && fall.low_height_m > 0.0
+                && fall.low_height_m < self.height_m)
+            {
+                return Err("low_height_m must be finite, positive and below height_m");
+            }
+            if fall.standing_ms().unwrap_or(fall.landed_ms()) > duration_ms {
+                return Err("falls must end inside the scene");
+            }
+        }
+        Ok(())
+    }
+
+    /// The periods in which the occupant does not walk, stops and falls
+    /// together, in time order. A fall that stays down lasts to the scene end.
+    fn holds(&self, falls: &[Fall], duration_ms: u64) -> Result<Vec<[u64; 2]>, &'static str> {
+        let stops = self
+            .stops
+            .iter()
+            .map(|stop| [stop.start_ms, stop.start_ms + stop.duration_ms]);
+        let falls = falls
+            .iter()
+            .map(|fall| [fall.start_ms, fall.standing_ms().unwrap_or(duration_ms)]);
+        let mut holds: Vec<[u64; 2]> = stops.chain(falls).collect();
+        holds.sort_unstable();
+        if holds.windows(2).any(|pair| pair[1][0] < pair[0][1]) {
+            return Err("falls must not overlap each other or a stop");
+        }
+        Ok(holds)
+    }
+
+    /// The falls written in the file, or `random_falls` placed from the seed:
+    /// each away from stops and other falls by [`RANDOM_FALL_GAP_MS`].
+    fn falls(&self, id: u64, duration_ms: u64) -> Result<Vec<Fall>, &'static str> {
+        if self.random_falls == 0 {
+            return Ok(self.falls.clone());
+        }
+        let span = Fall::random(0).standing_ms().unwrap_or(0);
+        let gap = RANDOM_FALL_GAP_MS;
+        let mut rng = Rng(mix64(self.seed) ^ mix64(id) ^ mix64(FALL_STREAM));
+        let mut taken: Vec<[u64; 2]> = self
+            .stops
+            .iter()
+            .map(|stop| [stop.start_ms, stop.start_ms + stop.duration_ms])
+            .collect();
+        let latest = duration_ms
+            .checked_sub(span + gap)
+            .filter(|&late| late > gap);
+        let latest = latest.ok_or("the scene is too short for random_falls")?;
+        let mut falls = Vec::new();
+        for _ in 0..self.random_falls {
+            let start = (0..RANDOM_FALL_TRIES)
+                .map(|_| rng.between(gap as f64, latest as f64) as u64)
+                .find(|&start| {
+                    let [low, high] = [start - gap, start + span + gap];
+                    taken.iter().all(|&[from, to]| high <= from || low >= to)
+                })
+                .ok_or("random_falls do not fit between the stops")?;
+            taken.push([start, start + span]);
+            falls.push(Fall::random(start));
+        }
+        falls.sort_unstable_by_key(|fall| fall.start_ms);
+        Ok(falls)
     }
 
     /// Draws seeded rates for speeding up and slowing down: speeding up from
@@ -168,25 +370,33 @@ impl RouteConfig {
         id: u64,
         room: &Room,
         duration_ms: u64,
-    ) -> Result<Vec<Keyframe>, RouteError> {
+    ) -> Result<Generated, RouteError> {
         self.validate(room, duration_ms)
+            .map_err(RouteError::Invalid)?;
+        let falls = self.falls(id, duration_ms).map_err(RouteError::Invalid)?;
+        self.validate_falls(&falls, duration_ms)
+            .map_err(RouteError::Invalid)?;
+        let holds = self
+            .holds(&falls, duration_ms)
             .map_err(RouteError::Invalid)?;
         let margin = self.wall_margin_m;
         let mut rng = Rng(mix64(self.seed) ^ mix64(id));
-        // One pair for the scene start and one for each restart after a stop.
-        // A stop is slowed into at the slowing rate of the pair before it.
-        let pairs: Vec<[f64; 2]> = (0..=self.stops.len())
-            .map(|_| self.rates(&mut rng))
-            .collect();
+        // One pair for the scene start and one for each restart after a stop
+        // or fall. A hold is slowed into at the slowing rate of the pair before it.
+        let pairs: Vec<[f64; 2]> = (0..=holds.len()).map(|_| self.rates(&mut rng)).collect();
         let start_accel = pairs[0][0];
         let ramps = pairs
             .windows(2)
             .map(|pair| [pair[0][1], pair[1][0]])
             .collect();
+        let mut boundaries: Vec<u64> = falls.iter().flat_map(Fall::boundaries).collect();
+        boundaries.sort_unstable();
         let walk = Walk {
             route: self,
             start_accel,
+            holds,
             ramps,
+            boundaries,
             bounds: [
                 [margin, room.width_m - margin],
                 [margin, room.depth_m - margin],
@@ -195,25 +405,31 @@ impl RouteConfig {
             duration_ms,
         };
         // Set off roughly towards the middle of the room, so a start by a wall
-        // does not face straight into it.
-        let inwards =
-            (room.depth_m / 2.0 - self.start[1]).atan2(room.width_m / 2.0 - self.start[0]);
+        // does not face straight into it. Prefer the random heading, but fall
+        // back towards facing the middle if the walker could not turn away from
+        // a nearby wall in time.
+        let set_off = |walker: Walker, offset: f64, start_ms: u64| {
+            let [x, y] = walker.position;
+            let inwards = (room.depth_m / 2.0 - y).atan2(room.width_m / 2.0 - x);
+            let facing = |offset: f64| Walker {
+                heading: wrap(inwards + offset),
+                ..walker
+            };
+            [offset, offset / 2.0, 0.0]
+                .into_iter()
+                .map(facing)
+                .find(|walker| walk.escape(walker, start_ms).is_some())
+                .unwrap_or_else(|| facing(0.0))
+        };
         let pace = rng.between(self.min_speed_m_s, self.max_speed_m_s);
         let offset = rng.between(-PI / 3.0, PI / 3.0);
-        // Prefer the random heading, but fall back towards facing the middle if
-        // the walker could not turn away from a nearby wall in time.
-        let accel = start_accel;
-        let walker_facing = |offset: f64| Walker {
+        let start = Walker {
             position: self.start,
-            heading: wrap(inwards + offset),
+            heading: 0.0,
             pace,
-            accel,
+            accel: start_accel,
         };
-        let mut walker = [offset, offset / 2.0, 0.0]
-            .into_iter()
-            .map(walker_facing)
-            .find(|walker| walk.escape(walker, 0).is_some())
-            .unwrap_or_else(|| walker_facing(0.0));
+        let mut walker = set_off(start, offset, 0);
         let mut target_pace = walker.pace;
         let mut wander_turn = 0.0;
         let mut next_wander_ms = 0;
@@ -224,12 +440,27 @@ impl RouteConfig {
             time_ms,
             x_m,
             y_m,
-            height_m: self.height_m,
+            height_m: falls
+                .iter()
+                .find_map(|fall| fall.height_at(time_ms, self.height_m))
+                .unwrap_or(self.height_m),
         };
+        // The slide of each fall, fixed when it starts.
+        let mut slides: Vec<[f64; 2]> = vec![[0.0; 2]; falls.len()];
         let mut keyframes = vec![keyframe(0, walker.position)];
         let mut start_ms = 0;
         while start_ms < duration_ms {
             let end_ms = walk.step_end(start_ms);
+            if falls
+                .iter()
+                .any(|fall| fall.standing_ms() == Some(start_ms))
+            {
+                // Back on their feet, the occupant sets off again as at the
+                // scene start, since the slide may have left them facing a wall.
+                walker = set_off(walker, rng.between(-PI / 3.0, PI / 3.0), start_ms);
+                escape = None;
+                next_wander_ms = start_ms;
+            }
             if start_ms >= next_wander_ms {
                 target_pace = rng.between(self.min_speed_m_s, self.max_speed_m_s);
                 let [speeding_up, slowing] = self.rates(&mut rng);
@@ -267,13 +498,35 @@ impl RouteConfig {
                     next_wander_ms = end_ms;
                 }
             }
+            for (fall, slide) in falls.iter().zip(&mut slides) {
+                if start_ms == fall.start_ms {
+                    // Slide along the heading, but no further than the wall margin.
+                    let room = exit_distance(walker.position, walker.heading, walk.bounds);
+                    // Keep clear of rounding that would put the slide past the margin.
+                    let length = fall.shift_m.min((room - 1e-6).max(0.0));
+                    *slide = [walker.heading.cos(), walker.heading.sin()].map(|d| d * length);
+                }
+                if start_ms >= fall.start_ms && end_ms <= fall.landed_ms() {
+                    let share = (end_ms - start_ms) as f64 / fall.fall_ms as f64;
+                    for (coordinate, step) in walker.position.iter_mut().zip(*slide) {
+                        *coordinate += step * share;
+                    }
+                }
+            }
             if !inside(walker.position, walk.bounds) {
                 return Err(RouteError::LeftRoom(start_ms));
             }
             keyframes.push(keyframe(end_ms, walker.position));
             start_ms = end_ms;
         }
-        Ok(keyframes)
+        let falls = falls
+            .iter()
+            .map(|fall| FallTimes {
+                start_ms: fall.start_ms,
+                landed_ms: fall.landed_ms(),
+            })
+            .collect();
+        Ok(Generated { keyframes, falls })
     }
 }
 
@@ -302,8 +555,12 @@ struct Walk<'a> {
     route: &'a RouteConfig,
     /// Rate of speeding up from rest at the scene start.
     start_accel: f64,
-    /// Rates of slowing into and speeding up out of each stop, in stop order.
+    /// Start and end of each stop and fall, in time order.
+    holds: Vec<[u64; 2]>,
+    /// Rates of slowing into and speeding up out of each hold, in hold order.
     ramps: Vec<[f64; 2]>,
+    /// Fall phase changes, in time order; steps end on them.
+    boundaries: Vec<u64>,
     bounds: [[f64; 2]; 2],
     max_turn: f64,
     duration_ms: u64,
@@ -311,7 +568,10 @@ struct Walk<'a> {
 
 impl Walk<'_> {
     fn step_end(&self, start_ms: u64) -> u64 {
-        (start_ms + STEP_MS).min(self.duration_ms)
+        let boundary = self.boundaries.iter().find(|&&time| time > start_ms);
+        (start_ms + STEP_MS)
+            .min(self.duration_ms)
+            .min(boundary.copied().unwrap_or(u64::MAX))
     }
 
     /// The fastest the walker may go during the step from `start_ms`: zero
@@ -321,10 +581,9 @@ impl Walk<'_> {
         let end_ms = self.step_end(start_ms);
         let seconds = |ms: u64| ms as f64 / 1_000.0;
         let mut cap = self.start_accel * seconds(start_ms);
-        for (stop, [slow, speed_up]) in self.route.stops.iter().zip(&self.ramps) {
-            let stop_end = stop.start_ms + stop.duration_ms;
-            let limit = if end_ms <= stop.start_ms {
-                slow * seconds(stop.start_ms - end_ms)
+        for (&[stop_start, stop_end], [slow, speed_up]) in self.holds.iter().zip(&self.ramps) {
+            let limit = if end_ms <= stop_start {
+                slow * seconds(stop_start - end_ms)
             } else if start_ms >= stop_end {
                 speed_up * seconds(start_ms - stop_end)
             } else {

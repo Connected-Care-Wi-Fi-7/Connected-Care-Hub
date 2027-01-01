@@ -11,6 +11,6 @@ mod source;
 
 pub use channel::{Channel, ChannelError, SUBCARRIER_SPACING_HZ, Sampling};
 pub use layout::{LayoutError, RadioLayout};
-pub use scene::{Keyframe, Occupant, OccupantSample, Scene, SceneLoadError};
+pub use scene::{Keyframe, Occupant, OccupantSample, Scene, SceneFall, SceneLoadError};
 pub use signal::{SignalError, SyntheticSignal};
 pub use source::{InvalidFrameRate, SimulatedSource};

@@ -112,6 +112,33 @@ fn random_walk_keeps_moving() {
 }
 
 #[test]
+fn random_walk_falls_twice_and_gets_up() {
+    let scene = load_scene("random-walk-falls.toml");
+    assert_eq!(scene.duration_ms(), 90_000);
+    assert!(load_scene("random-walk.toml").falls().is_empty());
+    let falls = scene.falls();
+    assert_eq!(falls.len(), 2);
+    let height = |time_ms| {
+        let frames = &scene.occupants()[0].keyframes;
+        frames
+            .iter()
+            .find(|k| k.time_ms == time_ms)
+            .unwrap()
+            .height_m
+    };
+    for fall in falls {
+        assert_eq!(fall.occupant_id, 1);
+        assert_eq!(fall.landed_ms - fall.start_ms, 250);
+        assert_eq!(height(fall.start_ms), 1.75);
+        assert_eq!(height(fall.landed_ms), 0.25);
+        // Down for 5 s, then up over 2 s and walking again.
+        assert_eq!(height(fall.landed_ms + 7_000), 1.75);
+        let walking = fall.landed_ms + 8_000;
+        assert!(moves_between(&scene, 1, walking, walking + 1_000));
+    }
+}
+
+#[test]
 fn walk_stop_walk_stands_still_for_thirty_seconds() {
     let scene = load_scene("walk-stop-walk.toml");
     assert!(moves_between(&scene, 1, 1_000, 14_000));
@@ -192,6 +219,7 @@ fn fixed_seed_reproduces_every_frame_for_all_example_scenes() {
         ("fall.toml", 90),
         ("two-occupants.toml", 120),
         ("random-walk.toml", 1800),
+        ("random-walk-falls.toml", 2700),
         ("walk-stop-walk.toml", 1800),
         ("one-still-one-walking.toml", 1800),
     ] {

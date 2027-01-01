@@ -26,7 +26,7 @@ use crate::{
 
 /// The `cc-sim` example scenes, built into the viewer so the menu works from
 /// any directory.
-const EXAMPLES: [(&str, &str); 8] = [
+const EXAMPLES: [(&str, &str); 9] = [
     (
         "Walk",
         include_str!("../../../crates/cc-sim/scenes/walk.toml"),
@@ -50,6 +50,10 @@ const EXAMPLES: [(&str, &str); 8] = [
     (
         "Random walk",
         include_str!("../../../crates/cc-sim/scenes/random-walk.toml"),
+    ),
+    (
+        "Random walk with falls",
+        include_str!("../../../crates/cc-sim/scenes/random-walk-falls.toml"),
     ),
     (
         "Walk, stop, walk",
@@ -545,7 +549,7 @@ mod tests {
         assert_eq!(app.world().resource::<Scenarios>().current, random_walk);
 
         // Another scene keeps its own seed, and coming back keeps the new one.
-        let walk_stop_walk = Scenario::Example(6);
+        let walk_stop_walk = Scenario::Example(7);
         app.world_mut()
             .resource_mut::<Scenarios>()
             .request(walk_stop_walk);
@@ -559,6 +563,19 @@ mod tests {
             app.world().resource::<Scenarios>().seed_text,
             seed.to_string()
         );
+    }
+
+    #[test]
+    fn random_walk_with_falls_follows_random_walk_with_its_own_seed() {
+        let mut app = seed_app();
+        let falls = Scenario::Example(6);
+        assert_eq!(falls.label(), "Random walk with falls");
+        assert_eq!(Scenario::Example(5).label(), "Random walk");
+        app.world_mut().resource_mut::<Scenarios>().request(falls);
+        app.update();
+        let scenarios = app.world().resource::<Scenarios>();
+        assert_eq!(scenarios.current, falls);
+        assert_eq!(scenarios.route_seed(), Some(1));
     }
 
     #[test]

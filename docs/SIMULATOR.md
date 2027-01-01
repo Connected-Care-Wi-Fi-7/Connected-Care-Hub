@@ -14,6 +14,7 @@ The `crates/cc-sim/scenes/` directory contains these TOML files.
 | `fall.toml` | One occupant stands, drops over 250 ms with a horizontal shift, and stays low. | 3 s |
 | `two-occupants.toml` | Two occupants walk along distinct paths with overlapping movement. | 4 s |
 | `random-walk.toml` | One occupant walks a generated route (v4). | 60 s |
+| `random-walk-falls.toml` | One occupant walks a generated route, falls twice at seeded times and gets back up each time (v5). | 90 s |
 | `walk-stop-walk.toml` | One occupant walks, stands still for 30 s, then walks again (v4). | 60 s |
 | `one-still-one-walking.toml` | One occupant stands still while another walks a generated route (v4). | 60 s |
 
@@ -261,6 +262,8 @@ The room runs from the floor corner at (0, 0) to (`width_m`, `depth_m`), the sam
 | `max_decel_m_s2` | Fastest rate of slowing down, including stopping. At least `max_accel_m_s2`. | 2.0 |
 | `max_turn_rate_deg_s` | Fastest change of heading, in degrees per second. | 90 |
 | `stops` | Periods standing still, each `{ start_ms, duration_ms }`, in order and not overlapping. | none |
+| `falls` | Falls, each a table with the keys below. They must not overlap each other or a stop. | none |
+| `random_falls` | Number of falls placed from the seed instead of `falls`. Cannot be used with `falls`. | 0 |
 
 Run it in code like any other scene:
 
@@ -284,7 +287,35 @@ assert_eq!(still(6_000_000_000).x_m, still(14_000_000_000).x_m);
 # Ok::<(), cc_sim::SceneLoadError>(())
 ```
 
-To see a route, pick **Random walk**, **Walk, stop, walk** or **One still, one walking** under **View → Scenario** in the viewer.
+To see a route, pick **Random walk**, **Random walk with falls**, **Walk, stop, walk** or **One still, one walking** under **View → Scenario** in the viewer.
+
+### Falls (v5)
+
+A route can include falls, so the fall classifier and alerts can be tested on a long walk. Plain routes have none, so `random-walk.toml` stays a no-false-alarm check.
+
+| Fall key | Meaning | Default |
+| --- | --- | --- |
+| `start_ms` | When the drop begins. The occupant slows to a halt by then, as for a stop. | required |
+| `fall_ms` | Length of the drop, in milliseconds. | 250 |
+| `low_height_m` | Height on the floor, in metres. Below `height_m`. | 0.25 |
+| `shift_m` | Horizontal slide along the heading during the drop, in metres, shortened at the wall margin. | 0.5 |
+| `down_ms` | Time on the floor after landing. Leave it out to stay down until the scene ends. | until the end |
+| `rise_ms` | Time to get back up, rising linearly to `height_m`. | 2000 |
+
+The defaults match `fall.toml`. After getting up, the occupant sets off again as at the scene start, roughly towards the middle of the room, with newly drawn rates.
+
+```toml
+[occupants.route]
+seed = 1
+start = [1.0, 1.0]
+falls = [{ start_ms = 20000, down_ms = 5000 }, { start_ms = 50000 }]
+```
+
+`random_falls = N` places N falls from the route seed, with a separate random stream, so a seed always gives the same fall times. Each has the default shape, stays down for 5 s and gets up. Random falls keep 3 s of walking clear before and after each one, away from stops and the scene ends; loading fails if they do not fit. **New seed** in the viewer moves them too.
+
+`Scene::falls` lists every fall generated in a route as a `SceneFall` with the occupant ID, start time and landing time, so tests can check each fall against the alerts. Falls written as keyframes, as in `fall.toml`, are not listed. In `random-walk-falls.toml` (seed 1) the falls start at 12.487 s and 65.347 s.
+
+A headless run of `random-walk-falls.toml` through the demo stages, with the stub classifier from `config/demo.example.toml`, raised exactly one possible-fall alert for each fall, within 500 ms of landing, and none on `random-walk.toml`, both from scripted positions and from the real stages. This is simulator-verified (`cargo test -p cc-pipeline --test real_stages random_walk`).
 
 ### How a route is generated
 
@@ -293,14 +324,15 @@ To see a route, pick **Random walk**, **Walk, stop, walk** or **One still, one w
 - Acceleration varies. Each time the occupant sets off or picks a new pace, it draws a speeding-up rate from `min_accel_m_s2` to `max_accel_m_s2`, then a slowing rate from that speeding-up rate to `max_decel_m_s2`. It uses whichever matches the change, so it never slows more gently than it sped up. Turning away from a wall slows at `max_decel_m_s2`.
 - Before each step it checks that a turn at the full rate, slowing to the minimum speed, could still follow inside the margin. When it could not, the occupant makes that turn until it faces open floor or has turned half a circle. If the generator ever fails to stay inside, loading fails with `RouteLeftRoom` instead of clamping the position.
 - For a stop, the occupant slows at the slowing rate drawn when it last set off, so that it halts exactly at `start_ms`. It keeps its position, height and heading fixed until the stop ends, then sets off with newly drawn rates. Speed is only below `min_speed_m_s` while starting, stopping or stopped.
-- The loader rejects a route whose start is inside the margin, whose stops overlap or leave the scene, whose room is narrower (after the margins) than a U-turn at full speed (2 × `max_speed_m_s` / turn rate in radians per second, about 1.8 m for the defaults), or whose scene lasts more than an hour.
+- The loader rejects a route whose start is inside the margin, whose stops or falls overlap or leave the scene, whose room is narrower (after the margins) than a U-turn at full speed (2 × `max_speed_m_s` / turn rate in radians per second, about 1.8 m for the defaults), or whose scene lasts more than an hour.
 - The seed is mixed with the occupant ID with SplitMix64, so two occupants with the same seed walk different routes. The same scene file gives the same route bit for bit within the same build, and so the same CSI stream for a given source seed.
 - `Scene::from_toml_with_route_seed` loads a scene with every route generated from another seed, still mixed with each occupant ID, and leaves keyframe occupants unchanged. `Scene::route_seed` returns the seed the first route was built from, or `None` for a keyframe-only scene. The viewer uses them to show and change the seed (see [VIEWER.md](VIEWER.md)); the scene file itself is never changed.
 
 ### Route limits
 
 - A still occupant only shows up in the signal through their static reflected path. Motion features and background removal in `cc-dsp` (#18) can make them fade out. In a headless run of `walk-stop-walk.toml` through the demo stages, there was a position estimate for 5,087 of 12,000 frames. The 30 s stop accounts for most of the missing frames. This is simulator-verified. Keeping hold of a person after they stop is follow-up work in #118.
-- There is no breathing, sway or gait, and height stays fixed.
+- There is no breathing, sway or gait. Height only changes during a fall.
+- There is one kind of fall: a fast drop from standing after halting, with a straight slide and a linear rise. Slow slumps, falls while walking or onto furniture, and struggling to get up are not modelled. The real stages take the track height from the scripted body height (see [DEMO.md](DEMO.md)), so the fall alerts test the alert path, not detection from CSI.
 - Occupants do not avoid furniture, doorways or each other, and can walk through one another.
 
 ## Model limits

@@ -5,13 +5,14 @@ use std::path::Path;
 use cc_core::{CsiPoll, CsiSource};
 use cc_sim::{RadioLayout, Scene, SimulatedSource};
 
-const SCENES: [&str; 8] = [
+const SCENES: [&str; 9] = [
     "walk.toml",
     "viewer-walk.toml",
     "sit.toml",
     "fall.toml",
     "two-occupants.toml",
     "random-walk.toml",
+    "random-walk-falls.toml",
     "walk-stop-walk.toml",
     "one-still-one-walking.toml",
 ];

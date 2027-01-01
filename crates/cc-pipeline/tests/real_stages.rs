@@ -171,3 +171,41 @@ fn sit_down_raises_no_fall_in_either_mode() {
     assert_eq!(possible_falls(&run_scripted("sit")), 0, "scripted replay");
     assert_eq!(possible_falls(&run("sit").1), 0, "real stages");
 }
+
+/// Checks that each scripted fall raised exactly one possible fall between its
+/// start and 500 ms after landing, and that no other possible fall was raised.
+fn assert_one_alert_per_fall(scene: &str, alerts: &[Alert], mode: &str) {
+    let scene = Scene::load(repo(&format!("crates/cc-sim/scenes/{scene}.toml"))).unwrap();
+    let times: Vec<u64> = alerts
+        .iter()
+        .filter(|a| matches!(a.kind, AlertKind::PossibleFall))
+        .map(|a| a.timestamp / 1_000_000)
+        .collect();
+    assert_eq!(
+        times.len(),
+        scene.falls().len(),
+        "{mode}: falls at {times:?} ms"
+    );
+    for fall in scene.falls() {
+        let window = fall.start_ms..=fall.landed_ms + 500;
+        let raised = times.iter().filter(|t| window.contains(t)).count();
+        assert_eq!(raised, 1, "{mode}: {fall:?}, falls at {times:?} ms");
+    }
+}
+
+#[test]
+fn random_walk_with_falls_raises_one_alert_per_fall_in_both_modes() {
+    let scene = "random-walk-falls";
+    assert_one_alert_per_fall(scene, &run_scripted(scene), "scripted replay");
+    assert_one_alert_per_fall(scene, &run(scene).1, "real stages");
+}
+
+#[test]
+fn random_walk_raises_no_fall_in_either_mode() {
+    assert_eq!(
+        possible_falls(&run_scripted("random-walk")),
+        0,
+        "scripted replay"
+    );
+    assert_eq!(possible_falls(&run("random-walk").1), 0, "real stages");
+}

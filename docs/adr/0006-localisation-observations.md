@@ -2,7 +2,7 @@
 
 ## Status
 
-Accepted
+Superseded by [ADR 0008](0008-middleman-adapters.md) for the default `cc-middleman` localisation path.
 
 ## Date
 

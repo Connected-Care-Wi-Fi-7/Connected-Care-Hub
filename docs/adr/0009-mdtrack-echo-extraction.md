@@ -2,7 +2,7 @@
 
 ## Status
 
-Proposed. Supersedes the localisation decision in ADR 0007 (DSP observation estimator) on acceptance. The viewer ADR with the same number is unrelated.
+Accepted. Supersedes the localisation decision in [ADR 0007](0007-dsp-observation-estimator.md) (DSP observation estimator). The viewer ADR with the same number is unrelated.
 
 ## Date
 

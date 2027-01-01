@@ -2,7 +2,7 @@
 
 ## Status
 
-Proposed. Supersedes ADR 0006 for the new localisation path on acceptance. The existing demo keeps its original format.
+Accepted. Supersedes [ADR 0006](0006-localisation-observations.md) for the default localisation path.
 
 ## Date
 

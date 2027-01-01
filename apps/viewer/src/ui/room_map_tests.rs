@@ -134,6 +134,29 @@ fn zones_in_3d_are_named_under_the_pointer_or_when_the_tiles_are_hidden() {
 }
 
 #[test]
+fn care_hides_the_scripted_rings_in_3d_as_it_does_in_2d() {
+    let mut h = room_map(1280., 760.);
+    h.app.world_mut().insert_resource(RoomView::stub());
+    h.click("3D");
+    settle(&mut h);
+    let layers = |h: &Harness| {
+        let view = h.app.world().resource::<RoomView>();
+        (
+            view.enabled,
+            view.scripted,
+            view.grid,
+            view.cells,
+            view.radios,
+        )
+    };
+    let grid = h.controls.plan.grid;
+    assert_eq!(layers(&h), (true, false, grid, false, false), "Care");
+    h.click("Engineering");
+    settle(&mut h);
+    assert_eq!(layers(&h), (true, true, grid, true, true), "Engineering");
+}
+
+#[test]
 fn care_lets_go_of_a_radio_that_only_engineering_shows() {
     let mut h = room_map(1280., 760.);
     h.click("Engineering");

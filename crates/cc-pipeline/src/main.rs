@@ -6,7 +6,7 @@
 use std::path::PathBuf;
 
 use anyhow::{Context, Result, bail};
-use cc_core::{AlertKind, Track};
+use cc_core::{AlertKind, FallClassifierSelection, Track};
 use cc_pipeline::{
     FakeAlertSink, FakeOptions, PipelineOptions, PipelineOutput, Simulation, build_stages,
     load_pipeline_config, spawn, spawn_ground_truth,
@@ -54,9 +54,17 @@ fn main() -> Result<()> {
                 };
                 // The alert log records every alert; the console prints them below.
                 let sink = Box::new(FakeAlertSink::new());
+                let verification = match config.fall_classifier {
+                    FallClassifierSelection::Fake => {
+                        "mD-Track floor estimates are simulator-verified. Timings include window delay and unpaced processing. Fall classification is disabled."
+                    }
+                    FallClassifierSelection::Threshold(_) => {
+                        "mD-Track floor estimates are simulator-verified. Timings include window delay and unpaced processing. Fall alerts use the temporary threshold stub with scripted heights, not CSI."
+                    }
+                };
                 (
                     source.spawn(&config, &inputs.space, &real, sink, None)?,
-                    "mD-Track floor estimates are simulator-verified. Timings include window delay and unpaced processing. Fall classification is disabled.",
+                    verification,
                 )
             }
             None => {

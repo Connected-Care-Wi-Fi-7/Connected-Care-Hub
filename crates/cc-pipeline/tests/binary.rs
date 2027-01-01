@@ -69,7 +69,8 @@ fn demo_config_runs_the_real_stages_and_reports_the_position_error() {
         stdout.contains("dsp") && stdout.contains("mapping"),
         "{stdout}"
     );
-    assert!(stdout.contains("Within 35 cm:"), "{stdout}");
+    assert!(stdout.contains("Within 1 m:"), "{stdout}");
+    assert!(stdout.contains("temporary threshold stub"), "{stdout}");
     assert!(stdout.contains("simulator-verified"), "{stdout}");
     assert!(stdout.contains("zone entry"), "{stdout}");
     let logged = fs::read_to_string(dir.join("alert_log.jsonl")).unwrap();

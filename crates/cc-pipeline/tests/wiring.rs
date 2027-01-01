@@ -7,12 +7,9 @@ use std::time::Duration;
 
 use cc_core::{
     CsiFrame, CsiLayout, CsiPoll, CsiSession, CsiSource, CsiSourceError, CsiTensor, OccupancyState,
-    ReflectionObservation,
 };
-use cc_mapping::{PlanarMapper, SpaceConfig, VoxelGrid};
-use cc_pipeline::{
-    FrameDiagnostics, MappingOutput, PipelineOptions, PipelineOutput, Stage, fake_dsp, spawn,
-};
+use cc_middleman::{SpaceConfig, VoxelGrid, build_planar_occupancy_frame};
+use cc_pipeline::{FrameDiagnostics, MappingOutput, PipelineOptions, PipelineOutput, Stage, spawn};
 
 #[test]
 fn frames_arrive_in_order_without_loss() {
@@ -75,10 +72,8 @@ impl CsiSource for TwoChainSource {
 }
 
 #[test]
-fn maps_a_synthetic_dsp_reflection_through_the_pipeline() {
+fn maps_a_planar_position_through_the_pipeline() {
     const CAPTURE_NS: u64 = 20_000_000;
-    const TRANSMITTERS: [[f64; 3]; 1] = [[0.0, 1.0, 1.5]];
-    const RECEIVERS: [[f64; 3]; 2] = [[1.0, 1.0, 1.5], [1.1, 1.0, 1.5]];
 
     let layout = CsiLayout {
         tx_count: 1,
@@ -102,33 +97,13 @@ fn maps_a_synthetic_dsp_reflection_through_the_pipeline() {
     let space = SpaceConfig::from_toml(include_str!("../../../config/space.example.toml")).unwrap();
     let grid = VoxelGrid::new(&space).unwrap();
     let expected_cell = grid.cell_index([4, 2, 0]).unwrap();
-    let mapper = PlanarMapper::new(
-        &layout,
-        TRANSMITTERS.to_vec(),
-        RECEIVERS.to_vec(),
-        0.5,
-        grid,
-    )
-    .unwrap();
 
     let (mut stages, _) = common::fake_stages(&common::options(2, 100));
     stages.source = Box::new(source);
-    stages.dsp = Box::new(|session, frame| {
-        let mut processed = fake_dsp(session, frame)?;
-        if processed.captured_at_ns == CAPTURE_NS {
-            // The reflector is at (2.25, 1.0, 0.5), one metre below both antennas.
-            processed.reflections.push(ReflectionObservation {
-                tx: 0,
-                rxs: [0, 1],
-                path_length_m: 2.25_f64.hypot(1.0) + 1.25_f64.hypot(1.0),
-                bearing_rad: 0.0,
-            });
-        }
-        Ok(processed)
-    });
     stages.mapping = Box::new(move |frame| {
+        let points = (frame.captured_at_ns == CAPTURE_NS).then_some([2.25, 1.0]);
         Ok(MappingOutput {
-            occupancy: mapper.map(frame),
+            occupancy: build_planar_occupancy_frame(&grid, points, frame.captured_at_ns),
             tracks: Vec::new(),
             diagnostics: FrameDiagnostics::default(),
         })
@@ -155,17 +130,13 @@ fn maps_a_synthetic_dsp_reflection_through_the_pipeline() {
         seq,
         occupancy,
         tracks,
-        diagnostics,
         timings,
         ..
     } = outputs.recv_timeout(timeout).unwrap()
     else {
-        panic!("expected a mapped reflection");
+        panic!("expected a mapped position");
     };
     assert_eq!(seq, 1);
-    // The pipeline copies the DSP features into the frame's diagnostics.
-    assert_eq!(diagnostics.reflections.len(), 1);
-    assert_eq!(diagnostics.motion_energy, None);
     assert!(timings.end_to_end > Duration::ZERO);
     assert!(timings.end_to_end >= timings.dsp + timings.mapping + timings.classifier);
     assert_eq!(occupancy.timestamp, CAPTURE_NS);

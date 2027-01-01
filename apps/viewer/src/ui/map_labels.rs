@@ -1,7 +1,6 @@
 //! Diagram markers with short leaders and collision-aware label placement.
 
 use bevy_egui::egui::{self, Painter, Pos2, Rect, Sense, Shape, Stroke, StrokeKind, Ui, vec2};
-use cc_pipeline::ESTIMATED_TRACK_ID;
 
 use super::{
     Feed,
@@ -25,7 +24,6 @@ struct Mark {
 enum MarkStyle {
     Normal,
     Scripted,
-    Held,
     Predicted,
 }
 
@@ -51,15 +49,6 @@ pub(super) fn show(
                 style: MarkStyle::Scripted,
             });
         }
-    }
-    if let Some(point) = feed.trails.held_position() {
-        points.push(Mark {
-            position: projection.project(point),
-            selection: Some(Selection::Track(ESTIMATED_TRACK_ID)),
-            label: "no reflection".into(),
-            urgent: false,
-            style: MarkStyle::Held,
-        });
     }
     let trails = &feed.trails.active;
     for (&id, trail) in trails {
@@ -143,17 +132,6 @@ pub(super) fn show(
     points.retain(|point| bounds.contains(point.position));
     let marker_rect = |position| Rect::from_center_size(position, vec2(size, size));
     let mut occupied: Vec<_> = points.iter().map(|m| marker_rect(m.position)).collect();
-    // Reserve the warning first, even with ordinary labels hidden. The
-    // scripted ring still paints behind the last measured position.
-    if let Some(held) = points.iter().find(|m| m.style == MarkStyle::Held) {
-        label(
-            p,
-            theme,
-            held,
-            &mut occupied,
-            held.selection == plan.selection,
-        );
-    }
     for mark in &points {
         let target = marker_rect(mark.position);
         let selected = mark.selection.is_some() && mark.selection == plan.selection;
@@ -173,7 +151,7 @@ pub(super) fn show(
             }
         }
         marker(p, theme, mark, selected || hovered);
-        if mark.style != MarkStyle::Held && (plan.labels || selected || hovered) {
+        if plan.labels || selected || hovered {
             label(p, theme, mark, &mut occupied, selected);
         }
     }
@@ -223,7 +201,7 @@ fn marker(p: &Painter, t: &Theme, mark: &Mark, selected: bool) {
             Icon::Signal
         };
         icon.paint(p, c, size * 0.69, ink.egui());
-    } else if matches!(mark.style, MarkStyle::Held | MarkStyle::Predicted) {
+    } else if mark.style == MarkStyle::Predicted {
         p.circle_filled(c, radius, t.surface.panel.egui());
         p.circle_filled(c, radius, ink.egui_alpha(42));
         p.circle_stroke(c, radius, Stroke::new(1.25, ink.egui_alpha(135)));
@@ -266,12 +244,9 @@ fn label(p: &Painter, t: &Theme, mark: &Mark, occupied: &mut Vec<Rect>, selected
     };
     let text = p.layout_no_wrap(mark.label.clone(), t.strong(TypeStep::Meta), ink.egui());
     let body = t.size.body;
-    let track = if let Some(Selection::Track(id)) = mark.selection
-        && mark.style != MarkStyle::Held
-    {
-        Some(id)
-    } else {
-        None
+    let track = match mark.selection {
+        Some(Selection::Track(id)) => Some(id),
+        _ => None,
     };
     let dot = if track.is_some() && !solid { body } else { 0.0 };
     let size = text.size() + vec2(body * 1.35 + dot, body * 0.6);

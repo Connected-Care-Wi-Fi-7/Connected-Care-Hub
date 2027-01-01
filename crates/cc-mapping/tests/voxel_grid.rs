@@ -1,3 +1,5 @@
+#![allow(deprecated)]
+
 use cc_core::OccupancyState;
 use cc_mapping::{SpaceConfig, VoxelGrid, VoxelGridError};
 

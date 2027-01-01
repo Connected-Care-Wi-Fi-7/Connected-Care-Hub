@@ -2,6 +2,8 @@
 
 `cc-pipeline` connects the pipeline stages on separate threads joined by bounded channels, records how long each stage and the whole trip take, and prints those figures on shutdown. It is headless: it does not depend on Bevy. The default runner uses fake stages. A simulator mode provides scripted occupancy for tests.
 
+For windowed localisation with two receivers, see the [mD-Track walkthrough](../crates/cc-middleman/README.md). Run `cargo run -p cc-pipeline -- config/middleman.example.toml` to compare estimates with the scripted walk.
+
 ## Stages
 
 ```text

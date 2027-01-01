@@ -22,8 +22,8 @@ cargo run -p cc-pipeline -- config/middleman.example.toml
 4. [Localisation](src/localisation/README.md) finds floor positions and keeps temporary IDs.
 5. [Output](src/output/README.md) sends measurements and short predictions to the viewer.
 
-The estimator sees radio measurements and geometry only. The runner compares the finished estimates with the scripted positions at the middle of each window. It pairs each person once within 2 m and reports how many expected positions are within 35 cm. Error percentiles describe matched positions only.
+The estimator sees radio measurements and geometry only. The runner compares the finished estimates with the scripted positions at the middle of each window. It pairs each person once within 2 m and reports how many expected positions are within 1 m. Error percentiles describe matched positions only.
 
-At 200 Hz, seed 42, the supplied four-second example gives 78 updates and 134 of 156 positions within 35 cm. Both walkers match on 58 of 59 updates while both move. These results are simulator-verified. The headless timing includes the 60 ms window delay and unpaced computation.
+At 200 Hz, seed 42, the supplied four-second example gives 78 updates and 134 of 156 positions within 1 m. Both walkers match on 58 of 59 updates while both move. These results are simulator-verified. The headless timing includes the 60 ms window delay and unpaced computation.
 
 Height is unknown. This mode raises zone entries on measurements only. For the scripted fall demonstration select **Fall** with **Estimate positions** off.

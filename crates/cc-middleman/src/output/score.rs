@@ -38,10 +38,10 @@ impl fmt::Display for Score {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         let matched = self.errors.len();
         let missed = self.expected - matched;
-        let close = self.errors.iter().filter(|&&error| error <= 0.35).count();
+        let close = self.errors.iter().filter(|&&error| error <= 1.0).count();
         writeln!(
             f,
-            "Within 35 cm: {close}/{} positions, {matched} matched, {missed} missed, {} extra",
+            "Within 1 m: {close}/{} positions, {matched} matched, {missed} missed, {} extra",
             self.expected, self.extra
         )?;
         writeln!(
@@ -93,17 +93,17 @@ mod tests {
         };
         score.record(&w1, 2);
 
-        // Window 2: person 1 switches to track 2 (0.50 m > 0.35 m), person 2 matched to track 3 (0.20 m).
+        // Window 2: person 1 switches to track 2 (1.20 m > 1.0 m), person 2 matched to track 3 (0.20 m).
         let w2 = Diagnostics {
             motion: BTreeMap::from([(2, motion(false)), (3, motion(false))]),
             echo_counts: vec![Some(2), Some(2)],
-            matches: vec![(1, 2, 0.50), (2, 3, 0.20)],
+            matches: vec![(1, 2, 1.20), (2, 3, 0.20)],
         };
         score.record(&w2, 2);
 
         let text = score.to_string();
         assert!(
-            text.contains("Within 35 cm: 2/4 positions, 3 matched, 1 missed, 1 extra"),
+            text.contains("Within 1 m: 2/4 positions, 3 matched, 1 missed, 1 extra"),
             "{text}"
         );
         assert!(

@@ -20,7 +20,7 @@ We will predict each track with a constant-velocity Kalman filter and minimise t
 
 ## Consequences
 
-The first two hits are misses for coverage reporting. A long stop can lose an ID. Close walkers can merge or switch IDs. The grid is independent of the viewer voxel size. Height remains unknown, so this does not establish FR-02 (3D RF spatial coordinate mapping).
+The first two hits are misses for coverage reporting. A long stop can lose an ID (tracked in #118). Close walkers can merge or switch IDs. The grid is independent of the viewer voxel size. Height remains unknown, so this does not establish FR-02 (3D RF spatial coordinate mapping).
 
 ## Alternatives considered
 

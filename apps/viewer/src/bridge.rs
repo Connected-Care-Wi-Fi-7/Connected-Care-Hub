@@ -270,8 +270,7 @@ pub struct LatestTracks(pub Vec<Track>);
 pub struct LatestDiagnostics {
     /// DSP features, scripted positions and height source.
     pub frame: FrameDiagnostics,
-    /// Floor distance in metres from the estimated track to the nearest
-    /// scripted occupant. Simulator only.
+    /// Mean matched floor error for mD-Track or nearest distance in the older demo.
     pub position_error_m: Option<f64>,
 }
 
@@ -282,9 +281,27 @@ impl LatestDiagnostics {
         self.frame.estimated
     }
 
+    /// The latest snapshot is authoritative, even when no track survived.
+    pub(crate) fn predicted(&self, id: u64) -> bool {
+        self.frame
+            .middleman
+            .as_ref()
+            .and_then(|d| d.motion.get(&id))
+            .is_some_and(|m| m.predicted)
+    }
+
+    pub(crate) fn track_label(&self, id: u64) -> String {
+        if self.predicted(id) {
+            format!("Track {id} · predicted")
+        } else {
+            format!("Track {id}")
+        }
+    }
+
     fn update(&mut self, frame: FrameDiagnostics, tracks: &[Track]) {
-        self.position_error_m = match tracks {
-            [track] if frame.estimated => frame
+        self.position_error_m = match (&frame.middleman, tracks) {
+            (Some(window), _) => window.mean_error_m(),
+            (None, [track]) if frame.estimated => frame
                 .ground_truth
                 .iter()
                 .map(|truth| {
@@ -873,10 +890,11 @@ mod tests {
     #[test]
     fn occupancy_frames_are_counted() {
         let (mut app, tx) = test_app();
-        let space =
-            cc_mapping::SpaceConfig::from_toml(include_str!("../../../config/space.example.toml"))
-                .unwrap();
-        let room = cc_mapping::VoxelGrid::new(&space).unwrap();
+        let space = cc_middleman::SpaceConfig::from_toml(include_str!(
+            "../../../config/space.example.toml"
+        ))
+        .unwrap();
+        let room = cc_middleman::VoxelGrid::new(&space).unwrap();
         for output in crate::fake_source::frame_outputs(&room, 0) {
             tx.send(output).unwrap();
         }

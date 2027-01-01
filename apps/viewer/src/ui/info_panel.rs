@@ -155,7 +155,7 @@ pub(super) fn show(
                     theme,
                     plan,
                     Selection::Track(id),
-                    &format!("Track {id}"),
+                    &feed.pipeline.track_label(id),
                     feed.room.project_position(trail.latest),
                 );
             }
@@ -209,7 +209,14 @@ pub(super) fn show(
                     .then_some([
                         (Icon::Person, "Scripted position"),
                         (Icon::Zone, "Alert zone"),
-                        (Icon::Receiver, "Reflection ray"),
+                        (
+                            Icon::Receiver,
+                            if feed.pipeline.frame.middleman.is_some() {
+                                "Receiver"
+                            } else {
+                                "Reflection ray"
+                            },
+                        ),
                     ])
                     .into_iter()
                     .flatten(),
@@ -250,13 +257,21 @@ fn estimate(ui: &mut Ui, theme: &Theme, feed: &Feed) {
     widgets::line(
         ui.painter(),
         r.with_max_x(value.left() - theme.space(1.0)),
-        "Position error",
+        if feed.pipeline.frame.middleman.is_some() {
+            "Mean floor error"
+        } else {
+            "Position error"
+        },
         theme.font(TypeStep::Body),
         theme.text.muted.egui(),
     );
     ui.label(widgets::muted(
         theme,
-        "Simulator-verified · height: scripted",
+        if feed.pipeline.frame.middleman.is_some() {
+            "Simulator-verified · height unknown"
+        } else {
+            "Simulator-verified · height: scripted"
+        },
     ));
 }
 

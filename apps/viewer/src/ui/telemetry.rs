@@ -101,6 +101,18 @@ fn reflection(ui: &mut Ui, theme: &Theme, feed: &Feed) {
         return;
     }
     let frame = &feed.pipeline.frame;
+    if let Some(window) = &frame.middleman {
+        ui.separator();
+        let counts = window
+            .echo_counts
+            .iter()
+            .map(|n| n.map_or_else(|| "gap".into(), |n| n.to_string()))
+            .collect::<Vec<_>>()
+            .join(" / ");
+        row(ui, theme, "Echoes by receiver", counts);
+        row(ui, theme, "Fall classifier", "Off · no height".into());
+        return;
+    }
     let first = frame.reflections.first();
     ui.separator();
     for (name, text) in [

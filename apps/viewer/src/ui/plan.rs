@@ -179,7 +179,13 @@ impl Plan {
             overlays::ray(&area, theme, projection, feed);
         }
         map_labels::show(ui, &area, theme, projection, feed, log, self);
-        self.tools(ui, theme, inner, panels);
+        self.tools(
+            ui,
+            theme,
+            inner,
+            panels,
+            feed.pipeline.frame.middleman.is_none(),
+        );
         scale_bar(&p, theme, inner, projection.scale);
 
         if mode == ViewMode::Engineering && inner.width() > theme.size.body * 32.0 {
@@ -270,7 +276,14 @@ impl Plan {
         }
     }
 
-    fn tools(&mut self, ui: &Ui, theme: &Theme, rect: Rect, panels: &mut PanelVisibility) {
+    fn tools(
+        &mut self,
+        ui: &Ui,
+        theme: &Theme,
+        rect: Rect,
+        panels: &mut PanelVisibility,
+        show_ray: bool,
+    ) {
         let h = theme.control();
         let p = ui.painter();
         let title = if rect.width() > theme.size.body * 21.0 {
@@ -301,7 +314,9 @@ impl Plan {
             ui.checkbox(&mut self.cells, "Occupied cells");
             ui.checkbox(&mut self.trails, "Movement trails");
             ui.checkbox(&mut self.ghost, "Scripted position");
-            ui.checkbox(&mut self.ray, "Reflection ray");
+            if show_ray {
+                ui.checkbox(&mut self.ray, "Reflection ray");
+            }
             ui.checkbox(&mut self.zones, "Zones");
         });
         let (icon, label) = if panels.expanded {

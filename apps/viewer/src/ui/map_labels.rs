@@ -26,6 +26,7 @@ enum MarkStyle {
     Normal,
     Scripted,
     Held,
+    Predicted,
 }
 
 pub(super) fn show(
@@ -94,9 +95,13 @@ pub(super) fn show(
         points.push(Mark {
             position,
             selection: Some(Selection::Track(id)),
-            label: format!("Track {id}"),
+            label: feed.pipeline.track_label(id),
             urgent,
-            style: MarkStyle::Normal,
+            style: if feed.pipeline.predicted(id) {
+                MarkStyle::Predicted
+            } else {
+                MarkStyle::Normal
+            },
         });
     }
     for centre in feed
@@ -218,7 +223,7 @@ fn marker(p: &Painter, t: &Theme, mark: &Mark, selected: bool) {
             Icon::Signal
         };
         icon.paint(p, c, size * 0.69, ink.egui());
-    } else if mark.style == MarkStyle::Held {
+    } else if matches!(mark.style, MarkStyle::Held | MarkStyle::Predicted) {
         p.circle_filled(c, radius, t.surface.panel.egui());
         p.circle_filled(c, radius, ink.egui_alpha(42));
         p.circle_stroke(c, radius, Stroke::new(1.25, ink.egui_alpha(135)));

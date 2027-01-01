@@ -160,32 +160,39 @@ fn packet_gap_invalidates_only_affected_receiver_until_it_slides_out() {
 }
 
 #[test]
-fn rejects_late_or_off_clock_timestamps() {
-    // Off-clock timestamp at 200 Hz (valid slots are multiples of 5_000_000 ns).
-    let off = receiver(
-        "rx1",
-        [0, 1],
-        vec![CsiPoll::Frame(make_frame(
-            1_234_567,
-            [1.0, 0.0],
-            [0.0, 0.0],
-        ))],
-    );
-    let mut adapter = SimAdapter::new(vec![off], 200, 5);
-    assert!(matches!(adapter.poll(), Err(Error::Timing(id, 1_234_567)) if id == "rx1"));
+fn snaps_jittered_timestamps_to_nearest_slot() {
+    // At 200 Hz (5 ms slots), +/-1 ms jitter still lands in the intended slot.
+    let offsets_ns: [i64; 5] = [0, -800_000, 900_000, -400_000, 1_100_000];
+    let polls: Vec<_> = offsets_ns
+        .into_iter()
+        .enumerate()
+        .map(|(i, jitter)| {
+            let t = (i as i64 * 5_000_000 + jitter) as u64;
+            CsiPoll::Frame(make_frame(t, [i as f64, 0.0], [0.0, 0.0]))
+        })
+        .collect();
+    let mut adapter = SimAdapter::new(vec![receiver("rx1", [0, 1], polls)], 200, 5);
+    for _ in 0..4 {
+        assert!(matches!(adapter.poll().unwrap(), Step::Buffered));
+    }
+    assert!(matches!(adapter.poll().unwrap(), Step::Window { .. }));
+    assert!(adapter.receivers[0].window().is_some());
+}
 
-    // Repeated / late timestamp.
+#[test]
+fn rejects_late_or_duplicate_slot_timestamps() {
+    // Repeated / late timestamp landing in an already-consumed slot.
     let late = receiver(
         "rx1",
         [0, 1],
         vec![
             CsiPoll::Frame(make_frame(0, [1.0, 0.0], [0.0, 0.0])),
-            CsiPoll::Frame(make_frame(0, [1.0, 0.0], [0.0, 0.0])),
+            CsiPoll::Frame(make_frame(1_000_000, [1.0, 0.0], [0.0, 0.0])),
         ],
     );
     let mut adapter = SimAdapter::new(vec![late], 200, 5);
     assert!(matches!(adapter.poll().unwrap(), Step::Buffered));
-    assert!(matches!(adapter.poll(), Err(Error::Timing(id, 0)) if id == "rx1"));
+    assert!(matches!(adapter.poll(), Err(Error::Timing(id, 1_000_000)) if id == "rx1"));
 }
 
 #[test]

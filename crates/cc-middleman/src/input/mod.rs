@@ -11,7 +11,7 @@ pub(crate) struct Receiver {
     id: String,
     chains: [usize; 2],
     source: Box<dyn CsiSource>,
-    pending: Option<CsiFrame>,
+    pending: Option<(u64, CsiFrame)>,
     ended: bool,
     packets: VecDeque<Option<Vec<Complex64>>>,
 }
@@ -30,7 +30,7 @@ impl Receiver {
 
     // Hold one packet per receiver. Pending from another source must never
     // cause us to consume this packet twice or step past it.
-    fn ready(&mut self, time_ns: u64) -> Result<bool, Error> {
+    fn ready(&mut self, index: u64, rate: u64) -> Result<bool, Error> {
         if self.pending.is_some() || self.ended {
             return Ok(true);
         }
@@ -38,17 +38,21 @@ impl Receiver {
             CsiPoll::Pending => return Ok(false),
             CsiPoll::EndOfStream => self.ended = true,
             CsiPoll::Frame(frame) => {
-                if frame.captured_at_ns < time_ns {
+                // Snap each frame to its nearest nominal sample slot so small
+                // capture jitter does not abort the session.
+                let slot = ((u128::from(frame.captured_at_ns) * u128::from(rate) + 500_000_000)
+                    / 1_000_000_000) as u64;
+                if slot < index {
                     return Err(Error::Timing(self.id.clone(), frame.captured_at_ns));
                 }
-                self.pending = Some(frame);
+                self.pending = Some((slot, frame));
             }
         }
         Ok(true)
     }
 
-    fn packet(&mut self, time_ns: u64) -> Result<Option<Vec<Complex64>>, Error> {
-        let Some(frame) = self.pending.take_if(|f| f.captured_at_ns == time_ns) else {
+    fn packet(&mut self, index: u64) -> Result<Option<Vec<Complex64>>, Error> {
+        let Some((_, frame)) = self.pending.take_if(|(slot, _)| *slot == index) else {
             return Ok(None);
         };
         let layout = &self.source.session().layout;
@@ -114,25 +118,15 @@ impl SimAdapter {
     pub fn poll(&mut self) -> Result<Step, Error> {
         let time_ns = self.timestamp(self.index);
         for receiver in &mut self.receivers {
-            if !receiver.ready(time_ns)? {
+            if !receiver.ready(self.index, self.rate)? {
                 return Ok(Step::Pending);
-            }
-            if let Some(frame) = &receiver.pending {
-                // A later valid slot implies packet loss. A time between slots
-                // needs clock alignment before it can enter a uniform window.
-                let slot = (u128::from(frame.captured_at_ns) * u128::from(self.rate))
-                    .div_ceil(1_000_000_000);
-                if slot * 1_000_000_000 / u128::from(self.rate) != u128::from(frame.captured_at_ns)
-                {
-                    return Err(Error::Timing(receiver.id.clone(), frame.captured_at_ns));
-                }
             }
         }
         if self.receivers.iter().all(|r| r.ended) {
             return Ok(Step::End);
         }
         for receiver in &mut self.receivers {
-            let packet = receiver.packet(time_ns)?;
+            let packet = receiver.packet(self.index)?;
             if receiver.packets.len() == self.window as usize {
                 receiver.packets.pop_front();
             }

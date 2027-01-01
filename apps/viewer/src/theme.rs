@@ -795,7 +795,9 @@ impl Theme {
                 shadow: Rgb::hex(0x000000),
             },
             line: Line {
-                subtle: Rgb::hex(0x2f4662),
+                // Bright enough to show on the lit 3D floor, which renders
+                // lighter than `panel`.
+                subtle: Rgb::hex(0x43608a),
                 strong: Rgb::hex(0x9fc3ec),
             },
             text: Text {
@@ -1191,6 +1193,18 @@ mod tests {
         let large = theme.dashboard(false, 1.35);
         assert_eq!(large.size.body, *limits::BODY.end());
         assert!(large.validate().is_ok());
+    }
+
+    #[test]
+    fn the_dark_grid_shows_on_the_lit_3d_floor() {
+        // The floor is `panel`, but the 3D lights render it about this colour.
+        let lit_floor = Rgb::hex(0x2d4769);
+        let dark = Theme::default().dashboard(false, 1.0);
+        assert!(contrast(dark.line.subtle, lit_floor) >= 1.4);
+        assert_eq!(
+            Theme::default().dashboard(true, 1.0).line,
+            Theme::default().line
+        );
     }
 
     #[test]

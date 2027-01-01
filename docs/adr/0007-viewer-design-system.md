@@ -21,12 +21,15 @@ We will keep egui and give the viewer one design system, in `apps/viewer/src/the
 - A `Theme` resource holds colour, size, spacing and behaviour tokens named `group.name`. The defaults come from Figma. The panels and map use the same tokens. The viewer applies them to egui's `Style` and `Visuals` at start-up and whenever they change.
 - No colour is built from raw values outside `theme.rs`. A workspace `clippy.toml` lists the egui and Bevy colour constructors under `disallowed-methods`; `theme.rs` is the only module that allows them.
 - Inter (SIL OFL 1.1) is bundled in `apps/viewer/assets/fonts/` with its licence, compiled in with `include_bytes!` and registered before egui's default fonts, which stay as fallback. Only the Regular and SemiBold weights are bundled, to keep the repository small.
-- An optional, uncommitted `config/viewer-theme.toml` overrides any token. A missing file uses the defaults; an invalid file uses the defaults and shows a message. A tuning window (F12) edits the theme live and saves only that file.
-- The top bar, left information panel and right alert rail reserve their own space. A central egui panel draws the top-down vector plan and its labels together through one Bevy camera. A single projection handles pan, zoom, hit tests and display scaling.
-- Alarms follow three priorities adapted from IEC 60601-1-8 (inspiration only): high for possible falls, medium for zone events, low for technical conditions. Each has a colour, an icon shape and a text label. High alarms flash at no more than 3 Hz until acknowledged, or show a steady outline when reduced motion is on.
-- Palette rules: WCAG 2.2 AA contrast (checked by a unit test), and Okabe–Ito track colours. A sequential colour scale for the occupancy heatmap is left to #31, which adds it together with the layer that draws it.
+- An optional, uncommitted `config/viewer-theme.toml` overrides any token. A missing file uses the defaults; an invalid file uses the defaults and shows a message. A tuning window (F12) edits the theme live and saves only that file. The viewer also remembers 2D or 3D, and dark or light, in an uncommitted `config/viewer-settings.toml`.
+- The top bar, the status tiles on the left and the alerts on the right reserve their own space, so nothing covers the room. The central area draws the top-down vector plan and its labels together through one Bevy camera. A single projection handles pan, zoom, hit tests and display scaling.
+- Alarms follow three priorities adapted from IEC 60601-1-8 (inspiration only): high for possible falls, medium for zone events, low for technical conditions. Each has a colour, an icon shape and words that say what happened. High alarms flash at no more than 3 Hz until marked as seen, or show a steady outline when reduced motion is on.
+- There are two palettes: dark blue, the default, and the light Figma one. Both use the same tokens.
+- Palette rules: WCAG 2.2 AA contrast in both palettes (checked by a unit test), Okabe–Ito track colours, and one colour per alert zone, never red, with its tile as the key. A sequential colour scale for the occupancy heatmap is left to #31, which adds it together with the layer that draws it.
 
 The viewer uses the existing workspace crates `serde`, `toml`, `cc-sim` and `cc-pipeline`. No new third-party crate is required.
+
+Issue #113 replaced the first dashboard layout, called "Current" while both existed, with Room map. Everyone who gave a preference in the pull request (#115) chose Room map, so the old layout and the switch between them were removed. A possible fall now appears beside the room and not in a pop-up over it.
 
 ## Consequences
 

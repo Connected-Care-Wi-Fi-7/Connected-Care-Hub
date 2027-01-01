@@ -58,6 +58,8 @@ pub(crate) enum Launch {
 pub(crate) struct StageOverlay {
     /// Trigger zones from the alerts config, by name and floor corners in metres.
     pub(crate) zones: Vec<(String, [f64; 2], [f64; 2])>,
+    /// The ID of each zone in `zones`, in the same order. Alerts use the ID.
+    pub(crate) zone_ids: Vec<u64>,
     /// The layout used by the running simulator, including the ray's origin.
     pub(crate) devices: Option<Devices>,
 }
@@ -68,6 +70,21 @@ impl StageOverlay {
         self.devices.as_ref().unwrap_or(&room.devices)
     }
 
+    /// The name of the zone with this ID.
+    pub(crate) fn zone_name(&self, id: u64) -> Option<&str> {
+        let index = self.zone_ids.iter().position(|zone| *zone == id)?;
+        self.zones.get(index).map(|(name, ..)| name.as_str())
+    }
+
+    /// The zone around a floor position. As in `cc-alerts`, the lower edges
+    /// belong to a zone and the upper edges do not.
+    pub(crate) fn zone_at(&self, [x, y]: [f64; 2]) -> Option<&str> {
+        self.zones
+            .iter()
+            .find(|(_, min, max)| x >= min[0] && x < max[0] && y >= min[1] && y < max[1])
+            .map(|(name, ..)| name.as_str())
+    }
+
     fn of(launch: &Launch) -> Self {
         let Launch::RealStages { inputs, space, .. } = launch else {
             return Self::default();
@@ -76,6 +93,7 @@ impl StageOverlay {
             zones: (inputs.alerts.zones.iter())
                 .map(|zone| (zone.name().to_owned(), zone.min(), zone.max()))
                 .collect(),
+            zone_ids: inputs.alerts.zones.iter().map(|zone| zone.id()).collect(),
             devices: Some(Devices::from_layout(&inputs.layout, space.origin)),
         }
     }
@@ -601,6 +619,10 @@ mod tests {
             .collect();
         assert_eq!(names, ["Doorway", "Bed"]);
         assert_eq!(overlay.zones[1].1, [3.0, 1.5]);
+        assert_eq!(overlay.zone_name(2), Some("Bed"));
+        assert_eq!(overlay.zone_name(3), None);
+        assert_eq!(overlay.zone_at([3.0, 1.5]), Some("Bed"));
+        assert_eq!(overlay.zone_at([4.5, 3.0]), None);
         let devices = overlay.devices.unwrap();
         assert_eq!(
             devices.receivers,

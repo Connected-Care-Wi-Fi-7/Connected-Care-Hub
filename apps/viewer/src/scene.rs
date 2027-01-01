@@ -282,6 +282,12 @@ struct HeldEstimate {
 }
 
 impl TrackTrails {
+    /// Puts a track at a floor point, without running the bridge.
+    #[cfg(test)]
+    pub(crate) fn put(&mut self, id: u64, point: Vec3) {
+        self.active.insert(id, Trail::new(point, 0));
+    }
+
     /// The last measured point, for the plan only. Never counts as occupancy.
     pub(crate) fn held_position(&self) -> Option<Vec3> {
         self.held.as_ref().map(|held| held.point)

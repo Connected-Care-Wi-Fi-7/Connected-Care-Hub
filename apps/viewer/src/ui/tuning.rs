@@ -8,12 +8,14 @@ use crate::theme::{self, Theme, ThemeFile, limits};
 
 pub(super) fn show(
     ctx: &egui::Context,
+    style: &Theme,
     theme: &mut Theme,
     file: &mut ThemeFile,
     open: &mut bool,
     status: &mut Option<String>,
 ) {
-    let style = theme.clone();
+    // The dark colours are fixed, so editing colours then would show nothing.
+    let own_colours = theme.surface != style.surface;
     egui::Window::new("Theme tuning")
         .open(open)
         .collapsible(false)
@@ -26,13 +28,13 @@ pub(super) fn show(
         .vscroll(true)
         .show(ctx, |ui| {
             ui.label(widgets::muted(
-                &style,
+                style,
                 "Preview changes here. Save to use them next time.",
             ))
             .on_hover_text(file.path.display().to_string());
             ui.horizontal_wrapped(|ui| {
                 if ui
-                    .add(widgets::button(&style, "Save", ButtonKind::Primary))
+                    .add(widgets::button(style, "Save", ButtonKind::Primary))
                     .clicked()
                 {
                     *status = Some(match theme.save(&file.path) {
@@ -44,7 +46,7 @@ pub(super) fn show(
                     });
                 }
                 if ui
-                    .add(widgets::button(&style, "Reload", ButtonKind::Soft))
+                    .add(widgets::button(style, "Reload", ButtonKind::Soft))
                     .clicked()
                 {
                     let (loaded, message) = theme::load(&file.path);
@@ -53,7 +55,7 @@ pub(super) fn show(
                     *status = Some(message.unwrap_or_else(|| "Reloaded.".to_owned()));
                 }
                 if ui
-                    .add(widgets::button(&style, "Figma defaults", ButtonKind::Soft))
+                    .add(widgets::button(style, "Figma defaults", ButtonKind::Soft))
                     .clicked()
                 {
                     *theme = Theme::default();
@@ -61,7 +63,7 @@ pub(super) fn show(
                 }
             });
             if let Some(status) = status {
-                ui.label(widgets::muted(&style, status.as_str()));
+                ui.label(widgets::muted(style, status.as_str()));
             }
 
             ui.separator();
@@ -71,12 +73,18 @@ pub(super) fn show(
                 );
             ui.separator();
 
+            if own_colours {
+                ui.label(widgets::muted(
+                    style,
+                    "These are the light colours. Choose View, then Light, to see them.",
+                ));
+            }
             CollapsingHeader::new("Colours").show(ui, |ui| {
                 Grid::new("tuning-colours").num_columns(3).show(ui, |ui| {
                     for (name, colour) in theme.colours_mut() {
                         ui.label(RichText::new(name).font(style.mono()));
                         ui.color_edit_button_srgb(&mut colour.0);
-                        ui.label(widgets::number(&style, colour.to_string(), Tone::Muted));
+                        ui.label(widgets::number(style, colour.to_string(), Tone::Muted));
                         ui.end_row();
                     }
                 });
@@ -103,12 +111,12 @@ pub(super) fn show(
                     );
                     ui.add(
                         Slider::new(&mut size.left_panel_width, limits::LEFT_PANEL)
-                            .text("Information width")
+                            .text("Tiles width")
                             .suffix(" pt"),
                     );
                     ui.add(
                         Slider::new(&mut size.right_panel_width, limits::RIGHT_PANEL)
-                            .text("Alert rail width")
+                            .text("Alerts width")
                             .suffix(" pt"),
                     );
                 });
@@ -140,18 +148,18 @@ pub(super) fn show(
                 .default_open(false)
                 .show(ui, |ui| {
                     Grid::new("tuning-contrast").num_columns(3).show(ui, |ui| {
-                        for check in theme.contrast_checks() {
+                        for check in style.contrast_checks() {
                             ui.label(check.label);
                             ui.label(widgets::number(
-                                &style,
+                                style,
                                 format!("{:.2}:1", check.ratio),
                                 Tone::Normal,
                             ));
                             if check.passes() {
-                                ui.label(widgets::value(&style, "Pass", Tone::Normal));
+                                ui.label(widgets::value(style, "Pass", Tone::Normal));
                             } else {
                                 let text = format!("Fails, needs {:.1}:1", check.minimum);
-                                ui.label(widgets::value(&style, text, Tone::Warning));
+                                ui.label(widgets::value(style, text, Tone::Warning));
                             }
                             ui.end_row();
                         }

@@ -70,6 +70,8 @@ impl AlertLog {
             latency,
             acknowledged: false,
             popup_dismissed: false,
+            received: None,
+            place: None,
         });
         if self.entries.len() > MAX_ALERTS {
             // Prefer the oldest acknowledged entry, then routine entries. Never
@@ -186,6 +188,7 @@ impl AlertLog {
     }
 
     /// Chronological log, newest event first.
+    #[cfg(test)]
     pub fn entries(&self) -> &VecDeque<Alarm> {
         &self.entries
     }
@@ -195,7 +198,8 @@ impl AlertLog {
         self.raised
     }
 
-    /// Number still requiring attention.
+    /// Number still requiring attention, including entries Care hides.
+    #[cfg(test)]
     pub fn unacknowledged(&self) -> usize {
         self.order().open
     }
@@ -203,11 +207,6 @@ impl AlertLog {
     /// Number of open possible falls.
     pub fn unacknowledged_high(&self) -> usize {
         self.order().falls
-    }
-
-    /// Whether there are any entries eligible for bulk acknowledgement.
-    pub fn has_unacknowledged_routine(&self) -> bool {
-        self.unacknowledged() > self.unacknowledged_high()
     }
 
     /// Only the named event can be acknowledged, even if the list moved.
@@ -225,10 +224,12 @@ impl AlertLog {
         false
     }
 
-    /// Acknowledge routine and technical events only. Falls require an individual action.
-    pub fn acknowledge_routine(&mut self) {
+    /// Acknowledge the routine and technical events that `listed` accepts, so
+    /// nobody acknowledges an alert they cannot see. Falls require an
+    /// individual action.
+    pub fn acknowledge_routine(&mut self, listed: impl Fn(&Alarm) -> bool) {
         for entry in &mut self.entries {
-            if entry.priority() != Priority::High {
+            if entry.priority() != Priority::High && listed(entry) {
                 entry.acknowledged = true;
             }
         }
@@ -246,6 +247,15 @@ impl AlertLog {
         if let Some(entry) = self.entries.iter_mut().find(|e| e.id() == id) {
             entry.popup_dismissed = true;
             self.order.take();
+        }
+    }
+
+    /// Stamps new entries with their arrival time and place, once each.
+    pub fn note_arrivals(&mut self, now: f64, place: impl Fn(&Alarm) -> Option<String>) {
+        // New entries go to the front, so stop at the first stamped one.
+        for entry in (self.entries.iter_mut()).take_while(|entry| entry.received.is_none()) {
+            entry.received = Some(now);
+            entry.place = place(entry);
         }
     }
 

@@ -19,7 +19,7 @@ fn input(width: f32, height: f32) -> egui::RawInput {
     }
 }
 
-fn log_with_events(n: u64) -> AlertLog {
+pub(super) fn log_with_events(n: u64) -> AlertLog {
     let mut log = AlertLog::default();
     for id in 1..=n {
         log.push(
@@ -36,76 +36,12 @@ fn log_with_events(n: u64) -> AlertLog {
     log
 }
 
-#[test]
-fn rail_only_confirms_visible_events_and_respects_open_filter() {
-    let theme = Theme::default();
-    let ctx = context(&theme);
-    let mut log = log_with_events(1_000);
-    log.acknowledge(1000);
-    let mut output = ctx.run_ui(input(320.0, 405.0), |ui| {
-        let drawn = alert_rail::Rail::default().show(ui, &theme, &mut log, 0.0);
-        log.confirm_drawn(&drawn);
-    });
-    output.textures_delta.clear();
-    assert_eq!(
-        log.confirm_drawn(&[1000, 999, 995, 1]),
-        [1, 995, 1000],
-        "only the first open card in this sample has been confirmed"
-    );
-}
-
-#[test]
-fn top_bar_never_pushes_session_or_actions_out_of_a_narrow_window() {
-    let theme = Theme::default();
-    let ctx = context(&theme);
-    let log = log_with_events(104);
-    let mut mode = ViewMode::Care;
-    let mut panels = PanelVisibility::default();
-    let stats = BridgeStats {
-        connected: true,
-        ..default()
-    };
-    let status = top_bar::Status {
-        stats: &stats,
-        feed_name: "Demo feed (simulated)",
-        session_ns: Some(6_123_000_000_000),
-        theme_message: Some("bad theme"),
-        alarms: &log,
-    };
-    for width in [640.0, 860.0, 1120.0] {
-        let mut output = ctx.run_ui(input(width, 560.0), |ui| {
-            top_bar::show(ui, &theme, &status, &mut mode, &mut panels, None);
-        });
-        output.textures_delta.clear();
-        let mut labels = Vec::new();
-        for shape in &output.shapes {
-            if let egui::Shape::Text(text) = &shape.shape {
-                let rect = text.galley.rect.translate(text.pos.to_vec2()).shrink(1.0);
-                assert!(
-                    rect.left() >= 0.0 && rect.right() <= width,
-                    "clipped {} at width {width}",
-                    text.galley.text()
-                );
-                for &(other, label) in &labels {
-                    assert!(
-                        !rect.intersects(other),
-                        "{} overlaps {label} at width {width}",
-                        text.galley.text()
-                    );
-                }
-                labels.push((rect, text.galley.text()));
-            }
-        }
-        assert!(labels.len() >= 4);
-    }
-}
-
 // Drive the production dashboard with real pointer events. In particular,
 // checking a standalone card does not exercise the surrounding panel clip.
-struct Harness {
-    app: App,
-    ctx: egui::Context,
-    controls: Controls,
+pub(super) struct Harness {
+    pub(super) app: App,
+    pub(super) ctx: egui::Context,
+    pub(super) controls: Controls,
     state: bevy::ecs::system::SystemState<(Feed<'static>, ViewState<'static>)>,
     width: f32,
     height: f32,
@@ -113,7 +49,7 @@ struct Harness {
 }
 
 impl Harness {
-    fn new(width: f32, height: f32) -> Self {
+    pub(super) fn new(width: f32, height: f32) -> Self {
         let mut app = App::new();
         let theme = Theme::default();
         let ctx = context(&theme);
@@ -150,7 +86,7 @@ impl Harness {
         }
     }
 
-    fn draw(&mut self, events: Vec<egui::Event>) -> Vec<(String, egui::Rect)> {
+    pub(super) fn draw(&mut self, events: Vec<egui::Event>) -> Vec<(String, egui::Rect)> {
         self.t += 0.3;
         let mut raw = input(self.width, self.height);
         raw.events = events;
@@ -192,8 +128,12 @@ impl Harness {
             .center()
     }
 
-    fn click(&mut self, label: &str) {
+    pub(super) fn click(&mut self, label: &str) {
         let pos = self.position(label);
+        self.click_at(pos);
+    }
+
+    pub(super) fn click_at(&mut self, pos: egui::Pos2) {
         self.draw(vec![egui::Event::PointerMoved(pos)]);
         for pressed in [true, false] {
             self.draw(vec![egui::Event::PointerButton {
@@ -205,7 +145,7 @@ impl Harness {
         }
     }
 
-    fn fall(&mut self) {
+    pub(super) fn fall(&mut self) {
         self.app.world_mut().resource_mut::<AlertLog>().push(
             Alert {
                 id: 77,
@@ -218,7 +158,7 @@ impl Harness {
         );
     }
 
-    fn log(&self) -> &AlertLog {
+    pub(super) fn log(&self) -> &AlertLog {
         self.app.world().resource::<AlertLog>()
     }
 }
@@ -250,104 +190,18 @@ fn dashboard_has_no_unaligned_egui_panels_during_a_resize() {
 #[test]
 fn tuning_exposes_reduced_motion_without_scrolling_or_saving() {
     let mut h = Harness::new(860., 590.);
-    h.app
-        .world_mut()
-        .resource_mut::<PanelVisibility>()
-        .set(PanelId::Tuning, true);
+    h.app.world_mut().resource_mut::<PanelVisibility>().tuning = true;
     h.click("Reduce motion");
+    h.draw(vec![]);
     assert!(h.app.world().resource::<Theme>().behaviour.reduced_motion);
     h.click("Figma defaults");
+    h.draw(vec![]);
     assert!(!h.app.world().resource::<Theme>().behaviour.reduced_motion);
 }
 
 #[test]
-fn compact_telemetry_expands_and_returns_to_the_same_session() {
-    let mut h = Harness::new(640., 480.);
-    h.click("Engineering");
-    h.click("Telemetry");
-    h.position("Updates dropped");
-    h.click("Alerts");
-    h.position("Acknowledge");
-    assert_eq!(h.log().unacknowledged(), 3);
-}
-
-#[test]
-fn short_engineering_window_still_has_an_actionable_first_card() {
-    for (width, height) in [(640., 480.), (860., 590.), (1120., 740.), (1366., 768.)] {
-        let mut h = Harness::new(width, height);
-        h.click("Engineering");
-        assert_eq!(*h.app.world().resource::<ViewMode>(), ViewMode::Engineering);
-        h.position("Telemetry");
-        h.position("Zone entry");
-        h.click("Acknowledge");
-        assert_eq!(h.log().unacknowledged(), 2);
-        h.click("All alerts");
-        h.click("Open");
-    }
-}
-
-#[test]
-fn possible_fall_presents_balanced_actions_that_fit_and_record_acknowledgement() {
-    for width in [640., 1280.] {
-        let mut h = Harness::new(width, 480.);
-        h.app
-            .world_mut()
-            .resource_mut::<PanelVisibility>()
-            .set(PanelId::Alerts, false);
-        h.fall();
-        h.position("Care alert");
-        let pass = h.draw(Vec::new());
-        let center = |label: &str| {
-            pass.iter()
-                .find(|(text, _)| text == label)
-                .unwrap()
-                .1
-                .center()
-        };
-        let first = center("Dismiss for now");
-        let middle = center("Show alerts");
-        let last = center("Acknowledge");
-        assert!((width * 0.5 - middle.x).abs() < 3.0);
-        assert!((first.x + last.x - width).abs() < 3.0);
-        assert!(
-            (first.y - last.y).abs() < 1.0 && last.y <= 456.0,
-            "{first:?} {middle:?} {last:?}"
-        );
-        h.click("Acknowledge");
-        assert_eq!(h.log().unacknowledged_high(), 0);
-        assert_eq!(h.log().entries().len(), 4);
-    }
-}
-
-#[test]
-fn dismiss_and_show_leave_a_fall_open_and_the_rail_can_acknowledge_it() {
-    for action in ["Dismiss for now", "Show alerts"] {
-        let mut h = Harness::new(1280., 760.);
-        h.app
-            .world_mut()
-            .resource_mut::<PanelVisibility>()
-            .set(PanelId::Alerts, false);
-        h.fall();
-        h.click(action);
-        assert_eq!(h.log().unacknowledged_high(), 1);
-        assert!(h.log().popup().is_none());
-        let open = h
-            .app
-            .world()
-            .resource::<PanelVisibility>()
-            .is_open(PanelId::Alerts);
-        assert_eq!(open, action == "Show alerts");
-        if open {
-            h.click("Acknowledge");
-            assert_eq!(h.log().unacknowledged_high(), 0);
-            assert_eq!(h.log().unacknowledged(), 3);
-        }
-    }
-}
-
-#[test]
 fn engineering_telemetry_lists_the_latency_of_each_pipeline_stage() {
-    let mut h = Harness::new(1280.0, 900.0);
+    let mut h = Harness::new(1280.0, 1400.0);
     h.click("Engineering");
     let labels: Vec<_> = h.draw(vec![]).into_iter().map(|(text, _)| text).collect();
     assert!(
@@ -377,10 +231,11 @@ fn engineering_telemetry_lists_the_latency_of_each_pipeline_stage() {
 }
 
 #[test]
-fn demo_radios_replace_the_room_devices_on_the_plan_and_in_current_information() {
-    let mut h = Harness::new(1280.0, 900.0);
+fn demo_radios_replace_the_room_devices_on_the_plan_and_in_the_details() {
+    let mut h = Harness::new(1280.0, 1400.0);
     let path =
         std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../config/demo.example.toml");
+    h.click("Engineering");
     crate::pipeline_source::configure(&mut h.app, &path, None).unwrap();
     let labels = h.draw(vec![]);
     for name in ["Router", "rx1"] {
@@ -414,7 +269,8 @@ fn demo_radios_replace_the_room_devices_on_the_plan_and_in_current_information()
 
 #[test]
 fn real_stage_layers_show_zones_and_the_scripted_position() {
-    let mut h = Harness::new(1280.0, 900.0);
+    let mut h = Harness::new(1280.0, 1400.0);
+    h.click("Engineering");
     let labels: Vec<_> = h.draw(vec![]).into_iter().map(|(text, _)| text).collect();
     assert!(
         !labels
@@ -459,6 +315,7 @@ fn real_stage_layers_show_zones_and_the_scripted_position() {
 fn a_reflection_gap_holds_only_the_plan_marker_until_recovery_or_timeout() {
     use crate::bridge::{self, LatestTracks};
     let mut h = Harness::new(1280., 760.);
+    h.click("Engineering");
     let layout = cc_sim::RadioLayout::from_toml(include_str!(
         "../../../../crates/cc-sim/layouts/demo-two-antenna.toml"
     ))
@@ -512,7 +369,7 @@ fn a_reflection_gap_holds_only_the_plan_marker_until_recovery_or_timeout() {
         h.app.update();
         h.draw(vec![])
             .into_iter()
-            .any(|(text, _)| text == "no reflection")
+            .any(|(text, _)| text == "No reflection")
     };
     assert!(!frame(&mut h, 0, false), "no position during warm-up");
     assert!(!frame(&mut h, 100, true));
@@ -541,7 +398,7 @@ fn a_reflection_gap_holds_only_the_plan_marker_until_recovery_or_timeout() {
 
 #[test]
 fn estimated_feeds_show_the_position_error_and_reflection() {
-    let mut h = Harness::new(1280.0, 1000.0);
+    let mut h = Harness::new(1280.0, 1400.0);
     h.click("Engineering");
     let labels: Vec<_> = h.draw(vec![]).into_iter().map(|(text, _)| text).collect();
     assert!(
@@ -570,8 +427,7 @@ fn estimated_feeds_show_the_position_error_and_reflection() {
     for expected in [
         "Position error",
         "0.03 m",
-        "Simulator-verified · height: scripted",
-        "Alert zone",
+        "Simulator-verified, scripted height",
         "0.250",
         "4.50 m",
         "90°",
@@ -580,6 +436,43 @@ fn estimated_feeds_show_the_position_error_and_reflection() {
             labels.iter().any(|l| l == expected),
             "missing {expected}: {labels:?}"
         );
+    }
+}
+
+#[test]
+fn the_header_fits_without_overlaps_in_every_window() {
+    for (width, message) in [640., 860., 1120., 1280.]
+        .into_iter()
+        .flat_map(|width| [(width, None), (width, Some("bad theme".to_owned()))])
+    {
+        let mut h = Harness::new(width, 560.);
+        let world = h.app.world_mut();
+        world.resource_mut::<ThemeFile>().message = message;
+        // A long session, so the clock is at its widest.
+        world.resource_mut::<LatestOccupancy>().0 = Some(cc_core::OccupancyFrame {
+            timestamp: 86_123_000_000_000,
+            grid: cc_core::OccupancyGrid {
+                origin: [0.; 3],
+                dimensions: [1; 3],
+                extent: [5., 4., 2.5],
+                voxel_size: [5., 4., 2.5],
+                cells: vec![cc_core::OccupancyState::Unknown],
+            },
+            centroids: vec![],
+        });
+        h.draw(vec![]);
+        let labels = h.draw(vec![]);
+        let header: Vec<_> = (labels.iter())
+            .map(|(text, rect)| (text, rect.shrink(1.)))
+            .filter(|(_, rect)| rect.center().y < 48.)
+            .collect();
+        assert!(header.len() >= 4, "{header:?}");
+        for (index, (text, rect)) in header.iter().enumerate() {
+            assert!(rect.left() >= 0. && rect.right() <= width, "clipped {text}");
+            for (other, at) in &header[..index] {
+                assert!(!rect.intersects(*at), "{text} on {other} at {width}");
+            }
+        }
     }
 }
 
@@ -649,4 +542,35 @@ fn a_seed_typed_into_the_view_menu_restarts_the_walk_with_it() {
     assert_eq!(scenarios.route_seed(), Some(4242));
     assert_eq!(scenarios.seed_text, "4242");
     assert_eq!(scenarios.requested(), Some(random_walk));
+}
+
+#[test]
+fn the_view_menu_fits_the_smallest_window_and_scrolls_to_its_end() {
+    let mut h = Harness::new(640.0, 480.0);
+    let space = toml::from_str(include_str!("../../../../config/space.example.toml")).unwrap();
+    let scenario = crate::scenario::Scenario::Example(5);
+    h.app
+        .insert_resource(crate::scenario::Scenarios::for_tests(space, scenario));
+    h.state = bevy::ecs::system::SystemState::new(h.app.world_mut());
+    // Only the icon fits here, so there is no "View" label to click.
+    h.click_at(egui::pos2(608.0, 26.0));
+    let last = "Theme tuning (F12)";
+    let shows = |labels: &[(String, egui::Rect)], label: &str| {
+        (labels.iter()).any(|(text, at)| text == label && at.bottom() <= 480.0)
+    };
+    h.draw(vec![]);
+    let labels = h.draw(vec![]);
+    assert!(shows(&labels, "Light"), "{labels:?}");
+    assert!(!shows(&labels, last), "the menu is taller than the window");
+    h.draw(vec![egui::Event::PointerMoved(egui::pos2(540.0, 300.0))]);
+    for _ in 0..30 {
+        h.draw(vec![egui::Event::MouseWheel {
+            unit: egui::MouseWheelUnit::Point,
+            delta: egui::vec2(0.0, -60.0),
+            phase: egui::TouchPhase::Move,
+            modifiers: default(),
+        }]);
+    }
+    let labels = h.draw(vec![]);
+    assert!(shows(&labels, last), "{labels:?}");
 }

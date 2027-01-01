@@ -44,7 +44,7 @@ pub mod limits {
     pub const RADIUS: RangeInclusive<f32> = 0.0..=16.0;
     /// Left information panel width in points.
     pub const LEFT_PANEL: RangeInclusive<f32> = 200.0..=420.0;
-    /// Right alert rail width in points.
+    /// Width of the alerts on the right, in points.
     pub const RIGHT_PANEL: RangeInclusive<f32> = 240.0..=480.0;
     /// High alarm flash rate in hertz. WCAG 2.2 (2.3.1) allows at most 3.
     pub const FLASH_HZ: RangeInclusive<f32> = 0.5..=3.0;
@@ -170,6 +170,21 @@ const OKABE_ITO: [Rgb; 7] = [
     Rgb::hex(0x0072b2),
     Rgb::hex(0xd55e00),
     Rgb::hex(0xcc79a7),
+];
+
+/// Alert zone colours. No red, which means a fall, and none of the track
+/// colours, so a zone is not mistaken for a person.
+const ZONES_ON_LIGHT: [Rgb; 4] = [
+    Rgb::hex(0x00754a),
+    Rgb::hex(0x7a3fc4),
+    Rgb::hex(0x666600),
+    Rgb::hex(0xa3308a),
+];
+const ZONES_ON_DARK: [Rgb; 4] = [
+    Rgb::hex(0x5fd6b4),
+    Rgb::hex(0xc4a3ff),
+    Rgb::hex(0xc9d45c),
+    Rgb::hex(0xf0a3dd),
 ];
 
 /// The colour of a track, by track ID. Several of these are light, so track
@@ -347,7 +362,7 @@ pub struct Size {
     pub radius: f32,
     /// Width of the left information panel.
     pub left_panel_width: f32,
-    /// Width of the right alert rail.
+    /// Width of the alerts on the right.
     pub right_panel_width: f32,
 }
 
@@ -429,10 +444,6 @@ pub enum TypeStep {
     Section,
     /// Panel titles.
     Panel,
-    /// Card titles.
-    Card,
-    /// Page titles and the care-alert pop-up.
-    Page,
 }
 
 /// One contrast requirement and how the theme meets it.
@@ -576,7 +587,8 @@ impl Theme {
         )
     }
 
-    /// Saves the theme to `path`. This is the only file the viewer writes.
+    /// Saves the theme to `path`. Apart from the
+    /// view settings, this is the only file the viewer writes.
     ///
     /// # Errors
     ///
@@ -733,14 +745,105 @@ impl Theme {
                 GRAPHIC_CONTRAST,
             ),
         ];
+        let zones = (0..ZONES_ON_DARK.len()).flat_map(|index| {
+            let ink = self.zone_colour(index);
+            [
+                ("Zone name on floor", ink, s.canvas, TEXT_CONTRAST),
+                ("Zone key on tile", ink, s.panel, GRAPHIC_CONTRAST),
+            ]
+        });
         pairs
             .into_iter()
+            .chain(zones)
             .map(|(label, fg, bg, minimum)| ContrastCheck {
                 label,
                 ratio: contrast(fg, bg),
                 minimum,
             })
             .collect()
+    }
+
+    /// The Room map look (#113): larger corners, and dark blue colours
+    /// unless `light`, which shows this theme's own colours. Keeps this
+    /// theme's behaviour, and its text size and widths times `scale`.
+    pub fn dashboard(&self, light: bool, scale: f32) -> Self {
+        let grow = |value: f32, range: &RangeInclusive<f32>| {
+            // Whole points, so a resize does not build a font per pixel. A
+            // token already at its limit stays there.
+            (value * scale).round().min(range.end().max(value))
+        };
+        let size = Size {
+            body: grow(self.size.body, &limits::BODY),
+            spacing: self.size.spacing,
+            radius: (self.size.radius * 1.5).min(*limits::RADIUS.end()),
+            left_panel_width: grow(self.size.left_panel_width, &limits::LEFT_PANEL),
+            right_panel_width: grow(self.size.right_panel_width, &limits::RIGHT_PANEL),
+        };
+        if light {
+            return Self {
+                size,
+                ..self.clone()
+            };
+        }
+        let selection = Rgb::hex(0x7cc0ff);
+        let muted = Rgb::hex(0xaabdd3);
+        Self {
+            surface: Surface {
+                canvas: Rgb::hex(0x0e1b2d),
+                panel: Rgb::hex(0x182940),
+                raised: Rgb::hex(0x22364f),
+                shadow: Rgb::hex(0x000000),
+            },
+            line: Line {
+                // Bright enough to show on the lit 3D floor, which renders
+                // lighter than `panel`.
+                subtle: Rgb::hex(0x43608a),
+                strong: Rgb::hex(0x9fc3ec),
+            },
+            text: Text {
+                primary: Rgb::hex(0xeef4fb),
+                muted,
+                on_accent: Rgb::hex(0x101b2b),
+            },
+            accent: Accent {
+                selection,
+                tint: Rgb::hex(0x23405f),
+                soft: Rgb::hex(0x4f7ba6),
+            },
+            marker: Marker {
+                access_point: selection,
+                receiver: Rgb::hex(0xc3b5f5),
+                person: selection,
+            },
+            alarm: Alarm {
+                high: Rgb::hex(0xff9b8a),
+                high_soft: Rgb::hex(0x4a2527),
+                high_line: Rgb::hex(0xa85348),
+                medium: selection,
+                low: muted,
+            },
+            status: Status {
+                ok: Rgb::hex(0x86dcae),
+                warning: Rgb::hex(0xf3c06a),
+            },
+            size,
+            behaviour: self.behaviour.clone(),
+        }
+    }
+
+    fn dark(&self) -> bool {
+        self.surface.canvas.luminance() < 0.2
+    }
+
+    /// The colour of an alert zone, by its place in the config. The colours
+    /// repeat after the fourth zone, so a zone always has its name as well.
+    pub fn zone_colour(&self, index: usize) -> Rgb {
+        let colours = if self.dark() {
+            ZONES_ON_DARK
+        } else {
+            ZONES_ON_LIGHT
+        };
+        colours[index % colours.len()]
     }
 
     /// Text size of a type step, in points.
@@ -750,8 +853,6 @@ impl Theme {
             TypeStep::Body => 1.0,
             TypeStep::Section => 16.0 / 14.0,
             TypeStep::Panel => 20.0 / 14.0,
-            TypeStep::Card => 24.0 / 14.0,
-            TypeStep::Page => 28.0 / 14.0,
         };
         (self.size.body * ratio).round()
     }
@@ -823,22 +924,16 @@ impl Theme {
         }
     }
 
-    /// Red shadow reserved for high-priority alerts (Figma: 0 4 12, 15 % opacity).
-    pub fn danger_shadow(&self) -> egui::Shadow {
-        egui::Shadow {
-            offset: [0, 4],
-            blur: 12,
-            spread: 0,
-            color: self.alarm.high.egui_alpha(38),
-        }
-    }
-
     /// The egui style built from these tokens.
     pub fn egui_style(&self) -> egui::Style {
         use egui::{Stroke, TextStyle, style::WidgetVisuals};
 
         let mut style = egui::Style {
-            visuals: egui::Visuals::light(),
+            visuals: if self.dark() {
+                egui::Visuals::dark()
+            } else {
+                egui::Visuals::light()
+            },
             animation_time: self.motion(),
             ..Default::default()
         };
@@ -1069,13 +1164,47 @@ mod tests {
 
     #[test]
     fn default_palette_meets_wcag_contrast() {
-        let failures: Vec<_> = Theme::default()
-            .contrast_checks()
-            .into_iter()
-            .filter(|check| !check.passes())
-            .map(|check| format!("{} is {:.2}:1", check.label, check.ratio))
-            .collect();
-        assert!(failures.is_empty(), "{failures:?}");
+        for theme in [Theme::default(), Theme::default().dashboard(false, 1.0)] {
+            let failures: Vec<_> = theme
+                .contrast_checks()
+                .into_iter()
+                .filter(|check| !check.passes())
+                .map(|check| format!("{} is {:.2}:1", check.label, check.ratio))
+                .collect();
+            assert!(failures.is_empty(), "{failures:?}");
+        }
+    }
+
+    #[test]
+    fn the_dashboard_keeps_the_users_sizes_and_behaviour() {
+        let mut theme = Theme::default();
+        theme.behaviour.reduced_motion = true;
+        theme.size.body = 16.0;
+        let normal = theme.dashboard(false, 1.0);
+        assert_eq!(normal.behaviour, theme.behaviour);
+        assert_eq!(normal.size.body, 16.0);
+        assert!(normal.egui_style().visuals.dark_mode);
+        let light = theme.dashboard(true, 1.0);
+        assert_eq!(
+            (&light.surface, &light.size),
+            (&theme.surface, &normal.size)
+        );
+        assert!(!theme.egui_style().visuals.dark_mode);
+        let large = theme.dashboard(false, 1.35);
+        assert_eq!(large.size.body, *limits::BODY.end());
+        assert!(large.validate().is_ok());
+    }
+
+    #[test]
+    fn the_dark_grid_shows_on_the_lit_3d_floor() {
+        // The floor is `panel`, but the 3D lights render it about this colour.
+        let lit_floor = Rgb::hex(0x2d4769);
+        let dark = Theme::default().dashboard(false, 1.0);
+        assert!(contrast(dark.line.subtle, lit_floor) >= 1.4);
+        assert_eq!(
+            Theme::default().dashboard(true, 1.0).line,
+            Theme::default().line
+        );
     }
 
     #[test]
@@ -1205,13 +1334,8 @@ mod tests {
             TypeStep::Body,
             TypeStep::Section,
             TypeStep::Panel,
-            TypeStep::Card,
-            TypeStep::Page,
         ];
-        assert_eq!(
-            steps.map(|s| theme.text_size(s)),
-            [13.0, 14.0, 16.0, 20.0, 24.0, 28.0]
-        );
+        assert_eq!(steps.map(|s| theme.text_size(s)), [13.0, 14.0, 16.0, 20.0]);
         theme.size.body = 16.0;
         assert_eq!(theme.text_size(TypeStep::Panel), 23.0);
     }

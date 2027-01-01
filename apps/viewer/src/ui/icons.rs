@@ -1,5 +1,5 @@
 //! Small line symbols in a shared 24-unit coordinate space. These scale with
-//! Inter and use the same strokes in the legend, the plan and the alert rail.
+//! Inter and use the same strokes in the tiles, the plan and the alerts.
 
 use bevy_egui::egui::{Color32, Painter, Pos2, Rect, Shape, Stroke, StrokeKind, vec2};
 
@@ -10,7 +10,6 @@ pub(super) enum Icon {
     Signal,
     Receiver,
     Person,
-    Bell,
     Clock,
     Panels,
     Layers,
@@ -21,13 +20,10 @@ pub(super) enum Icon {
     Fit,
     Check,
     More,
-    Trail,
     Warning,
     Zone,
     Info,
     Pulse,
-    Up,
-    Down,
 }
 
 impl From<Priority> for Icon {
@@ -66,8 +62,6 @@ impl Icon {
             );
         };
         match self {
-            Self::Up => line(&[(5., 15.), (12., 8.), (19., 15.)]),
-            Self::Down => line(&[(5., 9.), (12., 16.), (19., 9.)]),
             Self::Signal => {
                 for r in [14.0, 9.7, 5.4] {
                     let wave = (-9..=9)
@@ -101,24 +95,6 @@ impl Icon {
                     (19.5, 19.),
                     (19.5, 21.),
                 ]);
-            }
-            Self::Bell => {
-                line(&[
-                    (3., 17.),
-                    (5., 14.),
-                    (5.5, 9.),
-                    (6., 7.),
-                    (7.5, 5.),
-                    (10., 3.5),
-                    (14., 3.5),
-                    (16.5, 5.),
-                    (18., 7.),
-                    (18.5, 9.),
-                    (19., 14.),
-                    (21., 17.),
-                    (3., 17.),
-                ]);
-                line(&[(9.5, 19.5), (10.5, 21.), (13.5, 21.), (14.5, 19.5)]);
             }
             Self::Clock => {
                 ring(12., 12., 9.);
@@ -165,22 +141,6 @@ impl Icon {
                 for x in [5., 12., 19.] {
                     dot(x, 12., 1.8);
                 }
-            }
-            Self::Trail => {
-                dot(3., 17., 2.);
-                line(&[
-                    (3., 17.),
-                    (13., 17.),
-                    (15., 16.),
-                    (15., 13.),
-                    (13., 12.),
-                    (10., 12.),
-                    (8., 11.),
-                    (8., 8.),
-                    (10., 7.),
-                    (20., 7.),
-                ]);
-                ring(20., 7., 2.);
             }
             Self::Warning => {
                 line(&[

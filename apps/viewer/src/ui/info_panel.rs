@@ -1,240 +1,18 @@
-//! Current information, linked to the same tracks and devices as the plan.
+//! Rows of the Engineering details, linked to the same tracks and devices as
+//! the plan.
 
-use bevy_egui::egui::{self, Align2, Sense, Stroke, StrokeKind, Ui, vec2};
+use bevy_egui::egui::{self, Align2, Sense, Stroke, Ui, vec2};
 
 use super::{
-    Feed, ViewMode,
+    Feed,
     icons::Icon,
     plan::{Plan, Selection},
     widgets,
 };
-use crate::{
-    alert_log::AlertLog,
-    bridge::ReplayStatus,
-    theme::{Theme, TypeStep, track_colour},
-};
-
-pub(super) fn show(
-    ui: &mut Ui,
-    theme: &Theme,
-    feed: &Feed,
-    log: &AlertLog,
-    plan: &mut Plan,
-    mode: ViewMode,
-) {
-    let body = theme.size.body;
-    let gap = theme.space(1.0);
-    ui.spacing_mut().item_spacing.y = gap * 0.75;
-    let title = if ui.available_width() > body * 14.5 {
-        "Current information"
-    } else {
-        "Overview"
-    };
-    let (r, _) =
-        ui.allocate_exact_size(vec2(ui.available_width(), theme.control()), Sense::hover());
-    widgets::line(
-        ui.painter(),
-        r,
-        title,
-        theme.strong(TypeStep::Panel),
-        theme.text.primary.egui(),
-    );
-    egui::ScrollArea::vertical()
-        .id_salt("information-scroll")
-        .auto_shrink([false, false])
-        .show(ui, |ui| {
-            let count = feed
-                .room
-                .centroids(&feed.occupancy, feed.stats.positions_available())
-                .count()
-                .max(feed.trails.active.len());
-            let occupancy = if !feed.stats.positions_available() {
-                "Feed offline".to_owned()
-            } else if feed.occupancy.0.is_none() && count == 0 {
-                "Waiting for data".into()
-            } else if count == 0 && feed.pipeline.estimated() {
-                "No estimate".into()
-            } else if count == 1 {
-                "1 person".into()
-            } else {
-                format!("{count} people")
-            };
-            let (r, _) =
-                ui.allocate_exact_size(vec2(ui.available_width(), body * 5.7), Sense::hover());
-            let p = ui.painter();
-            p.rect(
-                r,
-                theme.radius(),
-                theme.surface.raised.egui(),
-                Stroke::new(1.0, theme.line.subtle.egui()),
-                StrokeKind::Inside,
-            );
-            let inside = r.shrink(theme.inset() * 0.68);
-            let label = inside.with_max_y(inside.center().y - body * 0.2);
-            let value = inside.with_min_y(inside.center().y - body * 0.2);
-            widgets::line(
-                p,
-                label,
-                if feed.stats.replay == ReplayStatus::Finished {
-                    "Final occupancy"
-                } else {
-                    "Occupancy"
-                },
-                theme.font(TypeStep::Body),
-                theme.text.muted.egui(),
-            );
-            let step = if inside.width() > body * 12.0 {
-                TypeStep::Card
-            } else {
-                TypeStep::Panel
-            };
-            widgets::line(
-                p,
-                value,
-                &occupancy,
-                theme.strong(step),
-                theme.text.primary.egui(),
-            );
-            if inside.width() > body * 13.0 {
-                Icon::Person.paint(
-                    p,
-                    inside.right_center() - vec2(body, 0.0),
-                    body * 1.9,
-                    theme.accent.selection.egui(),
-                );
-            }
-
-            section(ui, theme, "Session");
-            let high = log.unacknowledged_high();
-            for (name, number, urgent) in [
-                ("Open alerts", log.unacknowledged() as u64, false),
-                ("Possible falls", high as u64, high > 0),
-                ("Total alerts", log.raised(), false),
-            ] {
-                let (r, _) =
-                    ui.allocate_exact_size(vec2(ui.available_width(), body * 1.55), Sense::hover());
-                let colour = if urgent {
-                    theme.alarm.high
-                } else {
-                    theme.text.primary
-                };
-                let val = ui.painter().text(
-                    r.right_center(),
-                    Align2::RIGHT_CENTER,
-                    number.to_string(),
-                    theme.mono(),
-                    colour.egui(),
-                );
-                widgets::line(
-                    ui.painter(),
-                    r.with_max_x(val.left() - gap),
-                    name,
-                    theme.font(TypeStep::Body),
-                    theme.text.muted.egui(),
-                );
-            }
-
-            if feed.pipeline.estimated() {
-                estimate(ui, theme, feed);
-            }
-
-            section(ui, theme, "Tracks");
-            if feed.trails.active.is_empty() {
-                let label = if !feed.stats.positions_available() {
-                    "Feed disconnected"
-                } else if count > 0 {
-                    "No track IDs supplied"
-                } else {
-                    "No active tracks"
-                };
-                ui.label(widgets::muted(theme, label));
-            }
-            for (&id, trail) in &feed.trails.active {
-                item(
-                    ui,
-                    theme,
-                    plan,
-                    Selection::Track(id),
-                    &format!("Track {id}"),
-                    feed.room.project_position(trail.latest),
-                );
-            }
-            let devices = feed.devices();
-            section(ui, theme, "Access points");
-            if devices.access_points.is_empty() {
-                ui.label(widgets::muted(theme, "None configured"));
-            }
-            for (i, (name, ap)) in devices.access_points.iter().enumerate() {
-                item(
-                    ui,
-                    theme,
-                    plan,
-                    Selection::AccessPoint(i),
-                    name,
-                    feed.room.project_position(*ap),
-                );
-            }
-
-            if mode == ViewMode::Engineering || !devices.receivers.is_empty() {
-                section(ui, theme, "Receivers");
-                if devices.receivers.is_empty() {
-                    ui.label(widgets::muted(theme, "No receiver layout supplied"));
-                }
-                for (i, (id, point)) in devices.receivers.iter().enumerate() {
-                    item(
-                        ui,
-                        theme,
-                        plan,
-                        Selection::Receiver(i),
-                        id,
-                        feed.room.project_position(*point),
-                    );
-                }
-            }
-
-            let estimated = feed.pipeline.estimated();
-            let legend_height = theme.size.body * if estimated { 14.65 } else { 10.0 } + gap * 4.0;
-            if mode == ViewMode::Care {
-                ui.add_space((ui.available_height() - legend_height).clamp(0.0, body * 7.0));
-            }
-            section(ui, theme, "Map key");
-            for (icon, name) in [
-                (Icon::Person, "Person"),
-                (Icon::Signal, "Access point"),
-                (Icon::Trail, "Movement trail"),
-            ]
-            .into_iter()
-            .chain(
-                estimated
-                    .then_some([
-                        (Icon::Person, "Scripted position"),
-                        (Icon::Zone, "Alert zone"),
-                        (Icon::Receiver, "Reflection ray"),
-                    ])
-                    .into_iter()
-                    .flatten(),
-            ) {
-                let (r, _) =
-                    ui.allocate_exact_size(vec2(ui.available_width(), body * 1.55), Sense::hover());
-                icon.paint(
-                    ui.painter(),
-                    r.left_center() + vec2(body * 0.7, 0.0),
-                    body * 1.25,
-                    theme.accent.selection.egui(),
-                );
-                widgets::line(
-                    ui.painter(),
-                    r.with_min_x(r.left() + body * 2.0),
-                    name,
-                    theme.font(TypeStep::Meta),
-                    theme.text.muted.egui(),
-                );
-            }
-        });
-}
+use crate::theme::{Theme, TypeStep, track_colour};
 
 /// How far the real-stage estimate is from the scripted occupant.
-fn estimate(ui: &mut Ui, theme: &Theme, feed: &Feed) {
+pub(super) fn estimate(ui: &mut Ui, theme: &Theme, feed: &Feed) {
     section(ui, theme, "Estimate");
     let body = theme.size.body;
     let (r, _) = ui.allocate_exact_size(vec2(ui.available_width(), body * 1.55), Sense::hover());
@@ -254,16 +32,11 @@ fn estimate(ui: &mut Ui, theme: &Theme, feed: &Feed) {
         theme.font(TypeStep::Body),
         theme.text.muted.egui(),
     );
-    ui.label(widgets::muted(
-        theme,
-        "Simulator-verified · height: scripted",
-    ));
+    ui.label(widgets::muted(theme, "Simulator-verified, scripted height"));
 }
 
-fn section(ui: &mut Ui, theme: &Theme, label: &str) {
-    ui.add_space(theme.space(0.85));
-    ui.separator();
-    ui.add_space(theme.space(0.5));
+/// A section title without the separator above it.
+pub(super) fn heading(ui: &mut Ui, theme: &Theme, label: &str) {
     ui.label(
         egui::RichText::new(label)
             .font(theme.strong(TypeStep::Body))
@@ -271,7 +44,14 @@ fn section(ui: &mut Ui, theme: &Theme, label: &str) {
     );
 }
 
-fn item(
+fn section(ui: &mut Ui, theme: &Theme, label: &str) {
+    ui.add_space(theme.space(0.85));
+    ui.separator();
+    ui.add_space(theme.space(0.5));
+    heading(ui, theme, label);
+}
+
+pub(super) fn item(
     ui: &mut Ui,
     theme: &Theme,
     plan: &mut Plan,

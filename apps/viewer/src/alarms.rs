@@ -22,17 +22,6 @@ pub enum Priority {
     Low,
 }
 
-impl Priority {
-    /// The label shown next to the icon.
-    pub fn label(self) -> &'static str {
-        match self {
-            Self::High => "High priority",
-            Self::Medium => "Medium priority",
-            Self::Low => "Low priority",
-        }
-    }
-}
-
 /// A technical condition raised by the viewer itself.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Condition {
@@ -44,7 +33,7 @@ pub enum Condition {
     OverTarget,
 }
 
-/// Stable key for an action, including when the rail changes under the pointer.
+/// Stable key for an action, including when the list changes under the pointer.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum AlarmId {
     /// Original pipeline ID, shared with the dashboard sink.
@@ -88,6 +77,11 @@ pub struct Alarm {
     pub acknowledged: bool,
     /// Suppress only this fall's notification.
     pub popup_dismissed: bool,
+    /// When the viewer first saw the event, in seconds on the viewer's own
+    /// clock. The session clock stops when the feed is lost, this one does not.
+    pub received: Option<f64>,
+    /// Where it happened, by zone name, if known when it arrived.
+    pub place: Option<String>,
 }
 
 impl Alarm {
@@ -127,6 +121,7 @@ impl Alarm {
     }
 
     /// Event time on the session clock, when available.
+    #[cfg(test)]
     pub fn session_ns(&self) -> Option<u64> {
         match &self.source {
             Source::Pipeline(alert) => Some(alert.timestamp),
@@ -239,7 +234,7 @@ mod tests {
         stats.state_latency = Some(std::time::Duration::from_millis(251));
         alarms.observe_feed(&stats, Some(1));
         assert_eq!(alarms.raised(), 1);
-        alarms.acknowledge_routine();
+        alarms.acknowledge_routine(|_| true);
         alarms.observe_feed(&stats, Some(2));
         assert_eq!(alarms.unacknowledged(), 0);
         alarms.observe_feed(&connected(true, 0), Some(3));
@@ -266,11 +261,9 @@ mod tests {
         alarms.push(alert(AlertKind::PossibleFall, 1), None);
         alarms.push(alert(AlertKind::ZoneEntry, 2), None);
         alarms.push(alert(AlertKind::ZoneEntry, 3), None);
-        assert!(alarms.has_unacknowledged_routine());
 
-        alarms.acknowledge_routine();
+        alarms.acknowledge_routine(|_| true);
         assert_eq!(alarms.unacknowledged(), 1, "the fall stays open");
-        assert!(!alarms.has_unacknowledged_routine());
         let ids: Vec<u64> = alarms.ordered().filter_map(Alarm::pipeline_id).collect();
         assert_eq!(ids, [1, 3, 2], "open fall first, then newest acknowledged");
 

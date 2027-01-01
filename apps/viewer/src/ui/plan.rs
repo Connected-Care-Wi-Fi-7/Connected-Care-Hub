@@ -34,7 +34,13 @@ pub(super) struct Plan {
     /// Draw the scripted occupant behind each estimated position.
     pub(super) ghost: bool,
     ray: bool,
-    zones: bool,
+    pub(super) zones: bool,
+    /// Name every zone in 3D, because no status tile is there as the key.
+    pub(super) zone_names: bool,
+    /// Show people and places only: no radios, track numbers or test layers.
+    pub(super) simple: bool,
+    /// The camera that shows the whole room, kept until someone moves it.
+    fitted: Option<Orbit>,
     /// Show the 3D room view instead of the 2D plan. 2D is the default.
     pub(super) three_d: bool,
     /// The rendered 3D room, when the app has the 3D view.
@@ -59,6 +65,9 @@ impl Default for Plan {
             ghost: true,
             ray: true,
             zones: true,
+            zone_names: true,
+            simple: false,
+            fitted: None,
             three_d: false,
             room_texture: None,
             room_size: UVec2::ONE,
@@ -155,11 +164,13 @@ impl Lens {
 
 impl Plan {
     /// The real-stage layers the layers menu has switched on.
-    fn overlays(&self, p: &Painter, theme: &Theme, lens: Lens, feed: &Feed) {
+    fn overlays(&self, ui: &Ui, p: &Painter, theme: &Theme, lens: Lens, feed: &Feed) {
         if self.zones {
-            overlays::zones(p, theme, lens, feed);
+            let over = ui.rect_contains_pointer(p.clip_rect());
+            let pointer = ui.input(|i| i.pointer.hover_pos()).filter(|_| over);
+            overlays::zones(p, theme, lens, feed, pointer, self.zone_names);
         }
-        if self.ray {
+        if self.ray && !self.simple {
             overlays::ray(p, theme, lens, feed);
         }
     }
@@ -203,6 +214,10 @@ impl Plan {
         });
         if followed.is_none() {
             self.selection = None;
+        }
+        if self.orbit.is_none() || self.orbit == self.fitted {
+            self.fitted = Some(Orbit::fit_whole(&feed.room, viewport.aspect_ratio()));
+            self.orbit = self.fitted;
         }
         let orbit = self.orbit.get_or_insert_with(|| Orbit::fit(&feed.room));
         if let Some(point) = followed {
@@ -273,6 +288,9 @@ impl Plan {
         panels: &mut PanelVisibility,
         mode: ViewMode,
     ) {
+        if self.simple && !matches!(self.selection, None | Some(Selection::Track(_))) {
+            self.reset();
+        }
         let rect = ui.max_rect();
         let h = theme.control();
         if rect.width() < h * 3.0 || rect.height() < h * 3.0 {
@@ -299,7 +317,7 @@ impl Plan {
             let area = p.with_clip_rect(viewport);
             area.image(texture, viewport, uv, egui::Color32::WHITE);
             let lens = self.orbit_view(ui, theme, viewport, feed);
-            self.overlays(&area, theme, lens, feed);
+            self.overlays(ui, &area, theme, lens, feed);
             map_labels::show(ui, &area, theme, lens, feed, log, self);
             self.tools(ui, theme, inner, panels);
             return;
@@ -316,10 +334,10 @@ impl Plan {
         let projection = self.navigate(ui, theme, viewport, base, feed);
         let area = p.with_clip_rect(viewport);
         blueprint(&area, theme, projection, &feed.room, self.grid, dimensions);
-        if self.cells {
+        if self.cells && !self.simple {
             occupied_cells(&area, theme, projection, feed);
         }
-        self.overlays(&area, theme, Lens::Plan(projection), feed);
+        self.overlays(ui, &area, theme, Lens::Plan(projection), feed);
         map_labels::show(ui, &area, theme, Lens::Plan(projection), feed, log, self);
         self.tools(ui, theme, inner, panels);
         scale_bar(&p, theme, inner, projection.scale);
@@ -422,15 +440,10 @@ impl Plan {
             widgets::segmented(ui, theme, switch, "plan-view", labels, &mut self.three_d);
         }
         let p = ui.painter();
-        let title = if rect.width() > theme.size.body * 21.0 {
-            "Floor plan"
-        } else {
-            "Plan"
-        };
         p.text(
             rect.left_top() + vec2(0.0, h * 0.5),
             Align2::LEFT_CENTER,
-            title,
+            "Room",
             theme.strong(TypeStep::Section),
             theme.text.primary.egui(),
         );
@@ -447,10 +460,14 @@ impl Plan {
         egui::Popup::menu(&layer).gap(theme.space(1.0)).show(|ui| {
             ui.checkbox(&mut self.labels, "Labels");
             ui.checkbox(&mut self.grid, "Grid");
-            ui.checkbox(&mut self.cells, "Occupied cells");
+            if !self.simple {
+                ui.checkbox(&mut self.cells, "Occupied cells");
+            }
             ui.checkbox(&mut self.trails, "Movement trails");
-            ui.checkbox(&mut self.ghost, "Scripted position");
-            ui.checkbox(&mut self.ray, "Reflection ray");
+            if !self.simple {
+                ui.checkbox(&mut self.ghost, "Scripted position");
+                ui.checkbox(&mut self.ray, "Reflection ray");
+            }
             ui.checkbox(&mut self.zones, "Zones");
         });
         let (icon, label) = if panels.expanded {
@@ -524,33 +541,8 @@ fn blueprint(
     let floor = projection.floor;
     let scale = projection.scale;
     let edge = t.line.strong;
-    let blue = Stroke::new(1.25, edge.egui());
-    let wall = t.space(1.0).clamp(5.0, 10.0);
-    // A double outline and a shallow return on the lower edge give the
-    // configured perimeter depth, without implying extra rooms or furniture.
-    let rim = floor.expand(wall);
-    let base = rim.translate(vec2(0.0, wall * 0.72));
-    p.add(t.card_shadow().as_shape(base, 1.0));
-    p.rect(
-        base,
-        1.0,
-        t.surface.panel.mix(edge, 0.24).egui(),
-        blue,
-        StrokeKind::Middle,
-    );
-    p.rect(rim, 1.0, t.surface.panel.egui(), blue, StrokeKind::Middle);
     p.rect_filled(floor, 0.0, t.surface.canvas.egui());
     let inner = p.with_clip_rect(floor);
-    inner.rect_filled(
-        floor.with_max_y(floor.top() + wall * 0.7),
-        0.0,
-        edge.egui_alpha(22),
-    );
-    inner.rect_filled(
-        floor.with_max_x(floor.left() + wall * 0.6),
-        0.0,
-        edge.egui_alpha(15),
-    );
     let [w, d] = room.footprint().to_array();
     if grid {
         let hair = Stroke::new(1.0, t.line.subtle.egui());
@@ -562,31 +554,14 @@ fn blueprint(
             inner.hline(floor.x_range(), floor.bottom() - y * scale, hair);
         }
     }
-    p.rect_stroke(floor, 0.0, blue, StrokeKind::Middle);
-    for (a, b) in [
-        (rim.left_top(), floor.left_top()),
-        (rim.left_bottom(), floor.left_bottom()),
-        (rim.right_top(), floor.right_top()),
-        (rim.right_bottom(), floor.right_bottom()),
-    ] {
-        p.line_segment([a, b], Stroke::new(1.0, t.accent.soft.egui()));
-    }
+    // One line for the walls, so they do not distract from people and zones.
+    let wall = Stroke::new(1.5, edge.egui());
+    p.rect_stroke(floor, 0.0, wall, StrokeKind::Middle);
     if dimensions {
-        let shift = t.size.body * 1.55;
-        dimension(
-            p,
-            t,
-            rim.left_top() - vec2(0., shift),
-            rim.right_top() - vec2(0., shift),
-            w,
-        );
-        dimension(
-            p,
-            t,
-            rim.left_top() - vec2(shift, 0.),
-            rim.left_bottom() - vec2(shift, 0.),
-            d,
-        );
+        let shift = t.size.body * 2.0;
+        let (up, left) = (vec2(0.0, -shift), vec2(-shift, 0.0));
+        dimension(p, t, floor.left_top() + up, floor.right_top() + up, w);
+        dimension(p, t, floor.left_top() + left, floor.left_bottom() + left, d);
     }
 }
 
@@ -606,12 +581,18 @@ fn occupied_cells(p: &Painter, t: &Theme, projection: Projection, feed: &Feed) {
     }
 }
 
+/// The two short lines across the ends of a dimension line, at right angles
+/// to it.
+fn end_ticks(a: Pos2, b: Pos2) -> [[Pos2; 2]; 2] {
+    let across = (b - a).normalized().rot90() * 5.0;
+    [a, b].map(|end| [end - across, end + across])
+}
+
 fn dimension(p: &Painter, t: &Theme, a: Pos2, b: Pos2, length: f32) {
     let stroke = Stroke::new(1.0, t.accent.soft.egui());
-    let cap = vec2(3., -3.);
     p.line_segment([a, b], stroke);
-    for end in [a, b] {
-        p.line_segment([end - cap, end + cap], stroke);
+    for tick in end_ticks(a, b) {
+        p.line_segment(tick, stroke);
     }
     let text = p.layout_no_wrap(format!("{length} m"), t.mono(), t.text.muted.egui());
     let rect = Rect::from_center_size(a.lerp(b, 0.5), text.size());
@@ -694,6 +675,17 @@ mod tests {
         assert!((faster.zoom - pose.zoom).abs() < 1e-5);
         pose.advance(goal, 1. / 60., 0.0);
         assert_eq!(pose, goal);
+    }
+
+    #[test]
+    fn dimension_lines_end_at_right_angles() {
+        for end in [pos2(110., 20.), pos2(10., 120.)] {
+            let start = pos2(10., 20.);
+            for [from, to] in end_ticks(start, end) {
+                assert!((to - from).dot(end - start).abs() < 1e-3);
+                assert!((to - from).length() > 1.0);
+            }
+        }
     }
 
     #[test]

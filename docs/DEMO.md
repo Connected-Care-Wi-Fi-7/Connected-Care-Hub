@@ -25,7 +25,7 @@ Use **View → Scenario** in the viewer. The example scenes run through the real
 
 | Scene | What to look for |
 | --- | --- |
-| Walk, Long walk | Find **Router** at (0, 0) m, **rx1** at (3, 0) m and **rx2** at (0, 2.5) m. Compare the estimated track with the scripted ring and `Mean floor error` in Current information. Long walk raises zone-entry cards as the occupant crosses into Bed and Doorway. |
+| Walk, Long walk | Find **Router** at (0, 0) m, **rx1** at (3, 0) m and **rx2** at (0, 3) m. Compare the estimated track with the scripted ring and `Mean floor error` in Current information. Long walk raises zone-entry cards as the occupant crosses into Bed and Doorway. |
 | Fall | A possible-fall card in the alert rail, once. The card comes from the scripted height fed to the temporary fall stub, not from CSI (see limits). |
 | Sit down | The track coasts briefly (`Track N · predicted`) and retires while the occupant is still (see limits). |
 | Two occupants | Both walkers are tracked simultaneously with separate stable IDs. |

@@ -22,7 +22,9 @@ At 200 Hz we will use 25 packets every 10 captures. Pending means wait. A gap in
 
 ## Consequences
 
-A 60 ms window delay precedes computation. Ground truth may be compared only after tracking at the same midpoint. The estimated path has unknown height and cannot run the height-drop stub. Scripted replay remains available for fall demonstrations. A future classifier input needs agreement with the collaborator and Platform & Integration review before changing cc-core.
+A 60 ms window delay precedes computation. Ground truth may be compared only after tracking at the same midpoint. The estimated path has unknown height; in simulator demos with `fall_classifier = "threshold"`, the pipeline temporarily borrows half the nearest scripted occupant's height (labelled `height: scripted`) so the demo fall card stays active until the collaborator's fall model lands. A future classifier input needs agreement with the collaborator and Platform & Integration review before changing cc-core.
+
+`FrameDiagnostics::middleman` in `cc-pipeline` is a temporary coupling to `cc-middleman` until the diagnostic contract is generalised. Similarly, `SimAdapter` snaps jittered timestamps to their nearest nominal slot; real hardware with cross-receiver clock offset or drift will require a dedicated clock-alignment adapter.
 
 This keeps ADR 0001's headless dependency rule. ADRs 0002 and 0003 are proposals. The session clock and CSI ordering carry over. The new path has no per-capture ProcessedFrame. ADRs 0009 and 0010 cover the numerical choices.
 

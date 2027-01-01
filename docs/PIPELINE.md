@@ -28,7 +28,7 @@ The alerts stage applies the alert rules to the frame's tracks and fall events, 
 | Figure | What it measures |
 | --- | --- |
 | `source` | Time inside a `poll_frame` call that returned a frame |
-| `dsp`, `mapping`, `classifier`, `alerts` | Time from taking an item off the input channel to finishing the work, before the send |
+| `dsp`, `mapping`, `classifier`, `alerts` | Time from taking an item off the input channel to finishing the work, before the send. Under `cc-middleman`, a combined worker runs on the `dsp` thread and records mD-Track echo extraction under `dsp` and floor localisation + tracking under `mapping` |
 | `end-to-end` | From the source receiving a frame (the clock starts at ingestion) to the alerts stage finishing the sink publish, before the output send, so a slow viewer does not inflate it |
 | `alert end-to-end` | `end-to-end`, recorded only for frames with at least one alert the sink accepted. Frames whose alerts all failed to publish are left out |
 
@@ -74,9 +74,9 @@ to claim localisation accuracy because the positions come directly from the scri
 cargo run -p cc-pipeline -- config/demo.example.toml [--frames N]
 ```
 
-A `[real_stages]` table inside `[ground_truth]` replaces the scripted mapping with the real stages: `cc-dsp` on the simulated CSI, the `cc-mapping` `PlanarMapper`, the configured fall classifier and the `cc-alerts` rules. Its keys are `layout` (a `cc-sim` radio layout with one two-antenna receiver), `alerts` (the zones and retry policy), the optional `reflector_height_m` (default: the receiver's height), `alert_log` and `undelivered_log`. Paths resolve against the pipeline config. `spawn_real_stages` starts this pipeline. Alerts go to the alert log and, through a `RetryingSink`, to the given sink; alerts the sink never accepts go to the undelivered log.
+A `[real_stages]` table inside `[ground_truth]` replaces the scripted mapping with the real stages: `cc-middleman` (windowed mD-Track 3D echo extraction, floor localisation and Kalman/Hungarian tracking) on the simulated CSI, the configured fall classifier and the `cc-alerts` rules. Its keys are `middleman` (the receiver antenna wiring TOML), `layout` (a `cc-sim` radio layout with two two-antenna receivers), `alerts` (the zones and retry policy), `alert_log` and `undelivered_log`. Paths resolve against the pipeline config. `Simulation::spawn` starts this pipeline. Alerts go to the alert log and, through a `RetryingSink`, to the given sink; alerts the sink never accepts go to the undelivered log.
 
-The estimated track has ID 1. Its z is the nearest scripted occupant's body height, because the planar mapper gives floor position only. The binary prints the mean and 95th-percentile floor distance to the scripted occupant. See [DEMO.md](DEMO.md) for the limits.
+Track IDs are assigned by the Kalman/Hungarian tracker and never recycled. When `fall_classifier = "threshold"` is configured, each estimated track borrows half the nearest scripted occupant's body height (simulator-only) so the temporary fall stub stays active; predicted (coasted) tracks are excluded from zone-entry alerts. The binary prints the multi-occupant tracking score and floor error against the scripted scene. See [DEMO.md](DEMO.md) for the limits.
 
 ## Using the library
 

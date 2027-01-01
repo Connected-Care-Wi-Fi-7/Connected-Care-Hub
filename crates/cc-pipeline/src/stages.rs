@@ -34,6 +34,8 @@ pub(crate) struct Timed<T> {
 #[derive(Debug, Default)]
 pub(crate) struct StageOutcome {
     pub(crate) latency: LatencyRecorder,
+    /// Recorded separately when extraction and mapping run on one worker.
+    pub(crate) mapping: LatencyRecorder,
     pub(crate) end_to_end: LatencyRecorder,
     pub(crate) alert_end_to_end: LatencyRecorder,
     pub(crate) frames: u64,
@@ -140,7 +142,14 @@ pub(crate) fn run_alerts(
         if let Some(clock) = &ingest_clock {
             clock.set(ingested_at);
         }
-        let alerts = rules(&mapped.tracks, &events).map_err(|source| PipelineError::Stage {
+        let measured;
+        let tracks = if let Some(window) = &mapped.diagnostics.middleman {
+            measured = window.measured(&mapped.tracks);
+            &measured
+        } else {
+            &mapped.tracks
+        };
+        let alerts = rules(tracks, &events).map_err(|source| PipelineError::Stage {
             stage: Stage::Alerts,
             source,
         })?;

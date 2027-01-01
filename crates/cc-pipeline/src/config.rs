@@ -5,7 +5,7 @@ use std::{
 
 use cc_alerts::{AlertsConfig, AlertsConfigError};
 use cc_core::{PluginConfig, PluginConfigError};
-use cc_mapping::{SpaceConfig, SpaceConfigLoadError};
+use cc_middleman::{Hardware, SpaceConfig, SpaceConfigLoadError};
 use cc_sim::{LayoutError, RadioLayout, Scene, SceneLoadError};
 use serde::Deserialize;
 use thiserror::Error;
@@ -27,20 +27,18 @@ pub struct GroundTruthConfig {
     pub real_stages: Option<RealStagesConfig>,
 }
 
-/// Settings that run the real DSP, mapping and alert stages on the simulator.
+/// Settings that run `cc-middleman` and `cc-alerts` on the simulator.
 ///
 /// Paths are relative to the pipeline config file.
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct RealStagesConfig {
-    /// Path to the `cc-sim` radio layout with one two-antenna receiver.
+    /// Receiver wiring file for windowed mD-Track localisation.
+    pub middleman: PathBuf,
+    /// Path to the simulator radio layout.
     pub layout: PathBuf,
     /// Path to the `cc-alerts` config with the retry policy and zones.
     pub alerts: PathBuf,
-    /// Height in metres the mapper assumes for the reflector. Defaults to
-    /// the receiver height.
-    #[serde(default)]
-    pub reflector_height_m: Option<f64>,
     /// File that every raised alert is appended to, relative to the pipeline
     /// config file. Defaults to `logs/alerts.jsonl`, so a config in `config/`
     /// writes to `config/logs/` when the field is left out.
@@ -64,12 +62,12 @@ fn default_undelivered_log() -> PathBuf {
 /// Real-stage inputs loaded and resolved relative to the pipeline config file.
 #[derive(Debug)]
 pub struct RealStagesInputs {
+    /// Validated receiver wiring for mD-Track.
+    pub middleman: Hardware,
     /// Validated radio layout.
     pub layout: RadioLayout,
     /// Validated alerts config.
     pub alerts: AlertsConfig,
-    /// Assumed reflector height in metres, or `None` for the receiver height.
-    pub reflector_height_m: Option<f64>,
     /// Resolved path of the alert log.
     pub alert_log: PathBuf,
     /// Resolved path of the undelivered-alert log.
@@ -128,6 +126,15 @@ pub enum PipelineConfigLoadError {
         /// Space loading error.
         #[source]
         source: SpaceConfigLoadError,
+    },
+    /// The configured receiver wiring could not be loaded.
+    #[error("could not load receiver wiring {path}")]
+    Middleman {
+        /// Resolved wiring path.
+        path: PathBuf,
+        /// Wiring loading error.
+        #[source]
+        source: cc_middleman::Error,
     },
     /// The configured radio layout could not be loaded.
     #[error("could not load radio layout {path}")]
@@ -200,8 +207,14 @@ fn load_real_stages(
     directory: &Path,
     real: RealStagesConfig,
 ) -> Result<RealStagesInputs, PipelineConfigLoadError> {
+    let middleman_path = directory.join(real.middleman);
     let layout_path = directory.join(real.layout);
     let alerts_path = directory.join(real.alerts);
+    let middleman =
+        Hardware::load(&middleman_path).map_err(|source| PipelineConfigLoadError::Middleman {
+            path: middleman_path,
+            source,
+        })?;
     let layout =
         RadioLayout::load(&layout_path).map_err(|source| PipelineConfigLoadError::Layout {
             path: layout_path,
@@ -213,9 +226,9 @@ fn load_real_stages(
             source,
         })?;
     Ok(RealStagesInputs {
+        middleman,
         layout,
         alerts,
-        reflector_height_m: real.reflector_height_m,
         alert_log: directory.join(real.alert_log),
         undelivered_log: directory.join(real.undelivered_log),
     })
@@ -324,9 +337,8 @@ mod tests {
         let inputs = inputs.unwrap();
         assert_eq!(inputs.frame_rate_hz, 200);
         let real = inputs.real_stages.unwrap();
-        assert_eq!(real.layout.antenna_positions().count(), 1);
+        assert_eq!(real.layout.antenna_positions().count(), 2);
         assert_eq!(real.alerts.zones.len(), 2);
-        assert_eq!(real.reflector_height_m, None);
         let directory = path.parent().unwrap();
         assert_eq!(real.alert_log, directory.join("../logs/alerts.jsonl"));
         assert_eq!(
@@ -335,8 +347,7 @@ mod tests {
         );
     }
 
-    const REAL_STAGES: &str =
-        "\n[real_stages]\nlayout = \"radios.toml\"\nalerts = \"alerts.toml\"\n";
+    const REAL_STAGES: &str = "\n[real_stages]\nmiddleman = \"hardware.toml\"\nlayout = \"radios.toml\"\nalerts = \"alerts.toml\"\n";
 
     #[test]
     fn real_stages_take_default_log_paths() {
@@ -346,10 +357,10 @@ mod tests {
         );
         let (_, ground_truth) = parse_pipeline_config(&config).unwrap();
         let real = ground_truth.unwrap().real_stages.unwrap();
+        assert_eq!(real.middleman, Path::new("hardware.toml"));
         assert_eq!(real.layout, Path::new("radios.toml"));
         assert_eq!(real.alert_log, Path::new("logs/alerts.jsonl"));
         assert_eq!(real.undelivered_log, Path::new("logs/undelivered.jsonl"));
-        assert_eq!(real.reflector_height_m, None);
     }
 
     #[test]

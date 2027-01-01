@@ -1,7 +1,7 @@
 //! Scripted occupancy for tests and simulator runs.
 
 use cc_core::{OccupancyFrame, OccupancyGrid, OccupancyState, Position, Track};
-use cc_mapping::{VoxelGrid, VoxelGridError};
+use cc_middleman::{VoxelGrid, VoxelGridError};
 use cc_sim::Scene;
 use thiserror::Error;
 

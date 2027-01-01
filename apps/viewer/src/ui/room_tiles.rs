@@ -66,14 +66,21 @@ impl LastSeen {
     /// counts, and one person is never compared with another.
     fn see(&mut self, people: &[(Option<u64>, [f64; 2])], now: f64) {
         self.seen_at = Some(now);
+        let live: Vec<_> = people
+            .iter()
+            .map(|(id, _)| *id)
+            .filter(Option::is_some)
+            .collect();
         for &(id, point) in people {
             let near = |anchor: &Anchor| {
                 let [dx, dy] = [point[0] - anchor.point[0], point[1] - anchor.point[1]];
                 dx.hypot(dy) < MOVED
             };
             let own = (self.anchors.iter()).position(|anchor| id.is_some() && anchor.id == id);
-            // Without a known track, someone at the same spot is the same person.
-            let known = own.or_else(|| self.anchors.iter().position(near));
+            // Without a known track, someone at the same spot is the same
+            // person, unless that spot belongs to a track seen right now.
+            let free = |anchor: &Anchor| anchor.id.is_none_or(|other| !live.contains(&Some(other)));
+            let known = own.or_else(|| (self.anchors.iter()).position(|a| near(a) && free(a)));
             match known.map(|index| &mut self.anchors[index]) {
                 Some(anchor) if near(anchor) => {
                     anchor.id = id;
@@ -389,5 +396,19 @@ mod tests {
         assert_eq!(last.moved_at, Some(0.0), "the order does not matter");
         last.see(&[(None, [3.0, 3.0]), (None, [1.4, 1.0])], 6.0);
         assert_eq!(last.moved_at, Some(6.0));
+    }
+
+    #[test]
+    fn a_new_track_does_not_take_the_place_of_one_still_seen() {
+        let mut last = LastSeen::default();
+        last.see(&[(Some(1), [1.0, 1.0])], 0.0);
+        // Someone else appears right next to track 1.
+        let both = [(Some(1), [1.0, 1.0]), (Some(2), [1.1, 1.0])];
+        last.see(&both, 5.0);
+        assert_eq!(last.moved_at, Some(5.0), "a new person is a movement");
+        last.see(&both, 10.0);
+        assert_eq!(last.moved_at, Some(5.0), "nobody swaps places");
+        let ids: Vec<_> = last.anchors.iter().map(|anchor| anchor.id).collect();
+        assert_eq!(ids, [Some(1), Some(2)]);
     }
 }

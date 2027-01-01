@@ -4,10 +4,10 @@
 
 | Field | Value |
 | ------- | ------- |
-| Version number and date of this document | v1.0.9 16/12/2026 |
+| Version number and date of this document | v1.0.10 01/01/2027 |
 | Team No. | 12 |
 | Working Project Title | Connected-Care-WiFi-7 |
-| Project GitHub Repo URL | <https://github.com/Connected-Care-Wi-Fi-7/Connected-Care-Wi-Fi-7> |
+| Project GitHub Repo URL | <https://github.com/Connected-Care-Wi-Fi-7/Connected-Care-Hub> |
 | Academic Supervisor Name | Graham Roberts |
 | IXN Contact Lead Name | Dean Mohamedally |
 | TA Name | Doga Yilmaz |
@@ -251,3 +251,4 @@ Note: All project requirements are subject to discussions and changes can be mad
 | 1.0.7   | 25/11/2026 | Matej Pechoucek   | Renumbered requirements FR-01 to FR-14 in document order |
 | 1.0.8   | 10/12/2026 | Daniel Harrington | Added Professor Dean Mohamedally as a partner contact, and filled in existing systems and integration, IP and licensing, and code hosting and hand-over |
 | 1.0.9   | 16/12/2026 | Ben Dalton        | Added Milestone 1.5 for system integration and moved DSP and occupancy mapping into it from Milestone 2. |
+| 1.0.10  | 01/01/2027 | Daniel Harrington | Updated the repo URL after the repository was renamed to Connected-Care-Hub |

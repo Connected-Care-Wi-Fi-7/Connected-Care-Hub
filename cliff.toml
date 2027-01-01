@@ -30,7 +30,7 @@ body = """
 trim = false
 # Turn "(#48)" into a link. GitHub redirects /pull/N to the issue when N is an issue.
 postprocessors = [
-  { pattern = '\(#([0-9]+)\)', replace = "([#${1}](https://github.com/Connected-Care-Wi-Fi-7/Connected-Care-Wi-Fi-7/pull/${1}))" },
+  { pattern = '\(#([0-9]+)\)', replace = "([#${1}](https://github.com/Connected-Care-Wi-Fi-7/Connected-Care-Hub/pull/${1}))" },
 ]
 
 [git]

@@ -13,31 +13,33 @@ There is no hardware yet. Everything is built against a simulator, and hardware 
 ## Target crate layout
 
 ```
-crates/cc-core      data contracts, traits, config, units and coordinate conventions
-crates/cc-sim       scripted scene to synthetic CSI, recording and replay
-crates/cc-dsp       phase unwrapping, Hampel filter, DWT, motion features
-crates/cc-mapping   voxel grid, centroids, multi-occupant tracking
-crates/cc-alerts    zones, rules, debounce, sinks
-crates/cc-pipeline  wires stages with channels, per-stage latency metrics (headless)
-apps/viewer         Bevy app: 3D view, zone editor, alert panel
+crates/cc-core       data contracts, traits, config, units and coordinate conventions
+crates/cc-sim        scripted scene to synthetic CSI, recording and replay
+crates/cc-middleman  windowed mD-Track 3D echo extraction, floor localisation, Kalman/Hungarian tracking, space config
+crates/cc-fall       temporary stub threshold fall classifier
+crates/cc-alerts     zones, rules, debounce, sinks
+crates/cc-pipeline   wires stages with channels, per-stage latency metrics (headless)
+apps/viewer          Bevy app: 3D view, zone editor, alert panel
 ```
 
-The simulator provides scripted CSI through `CsiSource`. `cc-pipeline` runs the stages on threads joined by channels and reports per-stage and end-to-end latency. Its default runner uses fake stages; a `[real_stages]` config wires `cc-dsp`, the `cc-mapping` planar mapper, the `cc-fall` threshold classifier and `cc-alerts` end to end on simulated CSI ([demo guide](DEMO.md)). The viewer runs a continuous walking demo by default. Pass `--pipeline` (or `--ground-truth`) and a local configuration file to consume the runner's frame and alert outputs, loaded with the same scene and space loader as the headless runner. [Simulator guide](SIMULATOR.md) · [Pipeline guide](PIPELINE.md) · [Viewer guide](VIEWER.md)
+`crates/cc-dsp` and `crates/cc-mapping` are deprecated and replaced by `crates/cc-middleman` (see [ADR 0008](adr/0008-middleman-adapters.md)).
+
+The simulator provides scripted CSI through `CsiSource`. `cc-pipeline` runs the stages on threads joined by channels and reports per-stage and end-to-end latency. Its default runner uses fake stages; a `[real_stages]` config wires `cc-middleman`, the `cc-fall` threshold classifier and `cc-alerts` end to end on simulated CSI ([demo guide](DEMO.md)). The viewer runs a continuous walking demo by default. Pass `--pipeline` (or `--ground-truth`) and a local configuration file to consume the runner's frame and alert outputs, loaded with the same scene and space loader as the headless runner. [Simulator guide](SIMULATOR.md) · [Pipeline guide](PIPELINE.md) · [Viewer guide](VIEWER.md)
 
 ## Data flow
 
-Data moves through the pipeline in one direction. Each stage consumes one type from `cc-core` and produces the next.
+Data moves through the pipeline in one direction. `cc-middleman` consumes `CsiSource` streams directly and produces `OccupancyFrame` and `Track` outputs using `cc-core` contracts (see [ADR 0008](adr/0008-middleman-adapters.md)).
 
 ```
- CsiSource          cc-dsp            cc-mapping         FallClassifier       cc-alerts
- (sim, replay,  --> filters and   --> voxels, centroids, --> fall events  -->  zone and fall
-  later hardware)   motion features    tracks                                  rules
-      |                  |                  |                    |                |
-   CsiFrame      ProcessedFrame      OccupancyFrame / Track   FallEvent         Alert
-                                            |                                     |
-                                            +-------------> apps/viewer <---------+
-                                                           (3D view, alert panel)
-                                                                                  |
+ CsiSource          cc-middleman               FallClassifier       cc-alerts
+ (sim, replay,  --> windowed mD-Track 3D,  --> fall events      --> zone and fall
+  later hardware)   floor search & tracker                          rules
+      |                        |                      |                |
+   CsiFrame        OccupancyFrame / Track         FallEvent          Alert
+                               |                                       |
+                               +---------------> apps/viewer <---------+
+                                                (3D view, alert panel)
+                                                                       |
  AuxSensor (simulated PIR, pressure pad) --> feeds verification in cc-alerts   AlertSink
 ```
 

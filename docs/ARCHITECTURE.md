@@ -4,7 +4,7 @@
 
 ## Overview
 
-Connected Care Wi-Fi 7 is a Rust application that runs entirely on a local machine. It turns Wi-Fi 7 Channel State Information (CSI) into occupancy tracking, zone triggers and alerts. The caregiver dashboard is part of a native Bevy desktop app. Nothing is hosted beyond localhost.
+Connected Care Wi-Fi 7 is a Rust application that runs entirely on a local machine. It turns Wi-Fi 7 Channel State Information (CSI) into occupancy tracking, zone triggers and alerts. The caregiver dashboard is part of a native Bevy desktop app and is hosted no further than localhost. If enabled, paired carer phones on the same Wi-Fi receive alerts over one LAN listener ([ADR 0011](adr/0011-carer-lan-listener.md)).
 
 The five layers in `SPECIFICATION.md` become crates with typed boundaries. All the boundary types live in one shared crate, `cc-core`.
 
@@ -54,7 +54,7 @@ Four traits in `cc-core` define where the pipeline can swap implementations. See
 | `CsiSource` | Supplies a stream of CSI frames to the pipeline | Simulator, file replay | A real driver crate such as `cc-driver-be200` |
 | `FallClassifier` | Decides whether a fall has occurred from tracking and motion data | A temporary stub threshold detector in `cc-fall` | The model from the external collaborator; see [FALL_CLASSIFIER.md](FALL_CLASSIFIER.md) |
 | `AuxSensor` | Supplies readings from complementary sensors to cross-check Wi-Fi detections (FR-11, sensor fusion hooks) | Simulated PIR and pressure pad | Real sensors |
-| `AlertSink` | Delivers an alert somewhere | Local log and in-app alert panel | MQTT, nurse-call or other integrations |
+| `AlertSink` | Delivers an alert somewhere | Local log, in-app alert panel, and paired carer phones over the LAN (`cc-notify`, #125) | MQTT, nurse-call or other integrations |
 
 Implementations are compiled into the caller, with real hardware drivers behind Cargo features that are off by default. The caller selects among available implementations at startup using a local config file.
 
@@ -109,6 +109,6 @@ The same steps apply to a real `AuxSensor` or `AlertSink`.
 
 ## Constraints from the specification
 
-- Everything runs locally (FR-05, local edge processing). No outbound network code. Any listener binds to `127.0.0.1` only.
+- Everything runs locally (FR-05, local edge processing). No outbound network code. Any listener binds to `127.0.0.1` only, except the carer-device listener in `cc-notify`, which is off by default and binds to one private LAN address (ADR 0011).
 - No personally identifiable information in the repository or in test data (FR-06, privacy-first testing).
 - Acceptance targets in the specification (250 ms alert latency, 35 cm centroid error) can only be measured on simulated data until hardware is available. Reports must say which results are simulator-verified.

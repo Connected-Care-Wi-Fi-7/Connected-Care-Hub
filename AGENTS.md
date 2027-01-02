@@ -78,7 +78,7 @@ The first build compiles Bevy and takes several minutes. That is normal.
 These are hard requirements (FR-05 local edge processing, FR-06 privacy-first testing), not preferences.
 
 - No outbound network code: no HTTP clients, telemetry, crash reporting or update checks.
-- Any listener binds to `127.0.0.1` only, never `0.0.0.0`.
+- Any listener binds to `127.0.0.1` only, never `0.0.0.0`. The only exception is the carer-device listener in `cc-notify` (ADR 0011). Do not add another LAN listener, and never open outbound connections, even in `cc-notify`.
 - Before adding a dependency, check that it does not pull in network clients. Mention every new dependency in the PR description.
 - Never commit real CSI captures (`*.pcap`, `*.pcapng`, anything under `/data/`), recordings of real people, names, room numbers or anything else that could identify a person.
 - Never commit large data files, `.env` files, secrets, or local tool folders such as `.claude/`. The only exceptions are the shared prompt-log hook configs `.agents/hooks.json`, `.claude/settings.json`, `.codex/hooks.json` and `.cursor/hooks.json`.

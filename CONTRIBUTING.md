@@ -107,19 +107,20 @@ If an acceptance criterion can only be checked on real hardware, say so in the i
 The project requires all processing to stay on the local machine (FR-05, local edge processing).
 
 - Do not write outbound network code. No HTTP clients, no telemetry, no update checks.
-- Any listener you add must bind to `127.0.0.1` only, never `0.0.0.0`.
+- Any listener you add must bind to `127.0.0.1` only, never `0.0.0.0`. The one exception is the carer-device listener in `cc-notify` ([ADR 0011](docs/adr/0011-carer-lan-listener.md)). It is off by default and binds to one configured private LAN address. Do not add a second one.
+- Code never opens outbound connections. The hub accepts connections from paired phones and never connects to anything.
 - Check every new dependency before adding it. It must not pull in network clients without a reason agreed in the issue.
 - Hardware and sensors are chosen by a local config file, not by a remote service.
 
 CI enforces these rules with two jobs. Both are required checks on `main`, so a PR cannot merge while either fails:
 
 - **`deny`** runs [`cargo-deny`](https://embarkstudios.github.io/cargo-deny/) with `deny.toml` over all features, so crates behind off-by-default hardware features are checked too. It fails on:
-  - a banned crate: HTTP clients, HTTP/QUIC stacks, WebSockets, TLS libraries and telemetry or crash reporting. Each ban in `deny.toml` gives its reason. MQTT clients are not banned yet; that needs a team decision.
+  - a banned crate: HTTP clients, HTTP/QUIC stacks, WebSockets, TLS libraries and telemetry or crash reporting. `rustls` is allowed only as a dependency of `cc-notify` (ADR 0011). Each ban in `deny.toml` gives its reason. MQTT clients are not banned yet; that needs a team decision.
   - a licence outside the permissive list (MIT, MIT-0, Apache-2.0, BSD-2/3-Clause, ISC, Unicode-3.0, Zlib). No copyleft. If one crate needs another licence, add a per-crate `exceptions` entry with a reason instead of widening the list.
   - a RustSec advisory (vulnerable, unmaintained or yanked crate). Ignore one only with an `ignore` entry and a reason.
   - a dependency from anywhere other than crates.io.
   Duplicate crate versions are only a warning, because Bevy pulls in several.
-- **`localhost-bind`** runs `scripts/check-localhost-bind` over tracked `.rs` and `.toml` files. It fails on any wildcard address (`0.0.0.0`, `[::]`, `Ipv4Addr::UNSPECIFIED` and similar) and on any IPv4 address other than `127.0.0.1` in a bind call or a `bind`/`listen` setting. A line that has to mention such an address, such as a test that checks it is rejected, can end with `// bind-check: allow`; reviewers should question every use. It is a text check, so addresses built at runtime are not seen and review still applies.
+- **`localhost-bind`** runs `scripts/check-localhost-bind` over tracked `.rs` and `.toml` files. It fails on any wildcard address (`0.0.0.0`, `[::]`, `Ipv4Addr::UNSPECIFIED` and similar) and on any IPv4 address other than `127.0.0.1` in a bind call or a `bind`/`listen` setting. A line that has to mention such an address, such as a test that checks it is rejected, can end with `// bind-check: allow`; reviewers should question every use. A non-loopback `TcpListener::bind` is allowed only in `crates/cc-notify/src/listener.rs`. The check also fails on outbound calls (`TcpStream::connect`, `UdpSocket::connect`, `.send_to(`, `rustls::ClientConnection`) outside `tests/` folders. It is a text check, so addresses built at runtime are not seen and review still applies.
 
 To run both locally (install cargo-deny once with `cargo install --locked cargo-deny`):
 

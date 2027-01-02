@@ -41,6 +41,50 @@ expect fail "wildcard in TOML" 'bind = "0.0.0.0:7878"' toml
 expect fail "LAN listen address in TOML" 'listen_addr = "10.1.2.3:1883"' toml
 expect pass "other file types ignored" 'bind = "0.0.0.0:7878"' md
 
+# Rule 3: a listener whose address is not a loopback literal (ADR 0011).
+expect fail "listener from a variable" 'let l = TcpListener::bind(addr)?;'
+expect fail "UDP listener from a variable" 'let s = UdpSocket::bind(cfg.addr)?;'
+expect pass "listener allow marker" 'let l = TcpListener::bind(addr)?; // bind-check: allow'
+
+# Rule 4: outbound connections.
+expect fail "outbound TcpStream to the LAN" 'let s = TcpStream::connect("10.0.0.5:80")?;'
+expect fail "outbound TcpStream to loopback" 'let s = TcpStream::connect("127.0.0.1:80")?;'
+expect fail "UdpSocket::connect" 'sock.connect(peer)?; UdpSocket::connect(&s, peer)?;'
+expect fail "UDP send_to" 'sock.send_to(&buf, peer)?;'
+expect fail "rustls client" 'let c = rustls::ClientConnection::new(cfg, name)?;'
+expect pass "outbound allow marker" 'let s = TcpStream::connect(a)?; // bind-check: allow'
+
+# Path cases: the carer listener file and tests/ folders.
+expect_at() { # expect_at pass|fail <description> <relative path> <file contents>
+    want=$1 desc=$2 rel=$3 body=$4
+    n=$((n + 1))
+    dir="$tmp/case$n"
+    mkdir -p "$dir/$(dirname "$rel")"
+    printf '%s\n' "$body" >"$dir/$rel"
+    if "$scripts/check-localhost-bind" "$dir" >/dev/null 2>&1; then got=pass; else got=fail; fi
+    if [ "$got" = "$want" ]; then
+        echo "ok   $desc"
+    else
+        echo "FAIL $desc (wanted $want, got $got)"
+        failures=$((failures + 1))
+    fi
+}
+
+expect_at pass "carer listener may bind its configured address" \
+    crates/cc-notify/src/listener.rs 'let l = TcpListener::bind(config.bind)?;'
+expect_at fail "carer listener still may not use a wildcard" \
+    crates/cc-notify/src/listener.rs 'let l = TcpListener::bind("0.0.0.0:7443")?;'
+expect_at fail "carer listener still may not connect out" \
+    crates/cc-notify/src/listener.rs 'let s = TcpStream::connect(peer)?;'
+expect_at fail "a listener in another file of cc-notify" \
+    crates/cc-notify/src/lib.rs 'let l = TcpListener::bind(config.bind)?;'
+expect_at fail "a listener in another crate" \
+    crates/cc-alerts/src/sink.rs 'let l = TcpListener::bind(config.bind)?;'
+expect_at pass "test client under tests/" \
+    crates/cc-notify/tests/client.rs 'let s = TcpStream::connect(addr)?;'
+expect_at fail "test folder does not excuse a wildcard" \
+    crates/cc-notify/tests/client.rs 'let l = TcpListener::bind("0.0.0.0:1")?;'
+
 # A clean file and a bad file together must still fail.
 mkdir -p "$tmp/mixed"
 echo 'TcpListener::bind("127.0.0.1:1")?;' >"$tmp/mixed/a.rs"

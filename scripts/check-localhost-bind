@@ -1,27 +1,37 @@
 #!/bin/sh
 # Fails if Rust or TOML files bind a listener to anything other than
-# 127.0.0.1 (FR-05 local edge processing; CONTRIBUTING.md zero-cloud rules).
+# 127.0.0.1, or open an outbound connection (FR-05 local edge processing;
+# CONTRIBUTING.md zero-cloud rules; ADR 0011).
 #
 # Usage: scripts/check-localhost-bind [file-or-dir...]
 # With no arguments it checks every tracked *.rs and *.toml file.
 #
-# Two rules:
+# Four rules:
 #   1. Wildcard addresses are never allowed: 0.0.0.0, [::], "::",
 #      Ipv4Addr::UNSPECIFIED, Ipv6Addr::UNSPECIFIED, INADDR_ANY.
 #   2. A bind call or bind/listen setting (`bind(`, `bind = `,
 #      `listen_addr = ` ...) may only use the IPv4 literal 127.0.0.1.
+#   3. A TcpListener::bind or UdpSocket::bind whose line has no 127.0.0.1
+#      literal (for example an address in a variable) is allowed only in the
+#      one carer-device listener file, $lan_listener (ADR 0011).
+#   4. Outbound calls (TcpStream::connect, UdpSocket::connect, .send_to(,
+#      rustls::ClientConnection) are allowed only under a tests/ folder,
+#      where a loopback test client talks to the listener.
 #
-# A line that must mention such an address (for example a test that checks
-# a wildcard address is rejected) can end with the comment
-# `bind-check: allow`. Reviewers should question every use of it.
+# A line that must break a rule (for example a test that checks a wildcard
+# address is rejected) can end with the comment `bind-check: allow`.
+# Reviewers should question every use of it.
 #
 # This is a text check, not a proof: an address built at runtime or passed
-# through a variable is not seen. Review still applies.
+# through a variable is not always seen. Review still applies.
 
 wildcard='0\.0\.0\.0|\[::\]|"::|Ipv4Addr::UNSPECIFIED|Ipv6Addr::UNSPECIFIED|INADDR_ANY|IN6ADDR_ANY'
 bind_ctx='bind\(|(bind|listen)[A-Za-z_]*[[:space:]]*='
 ipv4='([0-9]{1,3}\.){3}[0-9]{1,3}'
 allow='bind-check: allow'
+lan_listener='crates/cc-notify/src/listener.rs'
+listener_call='(TcpListener|UdpSocket)::bind\('
+outbound='TcpStream::connect|UdpSocket::connect|\.send_to\(|rustls::ClientConnection|ClientConnection::new'
 
 list_files() {
     if [ "$#" -eq 0 ]; then
@@ -45,12 +55,28 @@ list_files "$@" | while IFS= read -r file; do
                 printf '%s:%s  <- binds to a non-loopback address\n' "$file" "$line"
             fi
         done
+    case "$file" in
+    *"$lan_listener") ;;
+    *)
+        grep -nE "$listener_call" "$file" | grep -v "$allow" | grep -vE "$wildcard" |
+            grep -v '127\.0\.0\.1' |
+            sed "s|^|$file:|; s|\$|  <- listener outside $lan_listener|"
+        ;;
+    esac
+    case "$file" in
+    tests/* | */tests/*) ;;
+    *)
+        grep -nE "$outbound" "$file" | grep -v "$allow" |
+            sed "s|^|$file:|; s|\$|  <- outbound connection|"
+        ;;
+    esac
 done >"$tmp"
 
 if [ -s "$tmp" ]; then
     cat "$tmp"
     echo
-    echo "Listeners must bind to 127.0.0.1 only (CONTRIBUTING.md, Zero-cloud rules)."
+    echo "Listeners must bind to 127.0.0.1 only, except the cc-notify carer listener,"
+    echo "and code must not open outbound connections (CONTRIBUTING.md, Zero-cloud rules; ADR 0011)."
     exit 1
 fi
 echo "bind check: ok"

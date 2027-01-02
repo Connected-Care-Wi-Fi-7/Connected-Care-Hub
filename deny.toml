@@ -48,8 +48,9 @@ ignore = true
 multiple-versions = "warn"
 wildcards = "allow"
 
-# Crates that make or serve network connections. The app runs entirely on the
-# local machine (FR-05), so none of these should ever appear in the tree.
+# Crates that make or serve network connections. The app runs on the local
+# machine (FR-05), so none of these should appear in the tree. The one
+# exception is rustls, for the cc-notify carer-device listener only (ADR 0011).
 # MQTT clients are deliberately not listed: off-machine alert sinks are out of
 # scope for #7, not forbidden, and need a team decision first.
 deny = [
@@ -71,7 +72,9 @@ deny = [
     { crate = "tokio-tungstenite", reason = "WebSocket client/server; FR-05 zero cloud" },
     { crate = "async-tungstenite", reason = "WebSocket client/server; FR-05 zero cloud" },
     # TLS: an offline app has no use for it
-    { crate = "rustls", reason = "TLS implies remote connections; FR-05 zero cloud" },
+    # ADR 0011: only the cc-notify carer-device listener may use TLS, and only
+    # as a server. Any other crate that depends on rustls fails this check.
+    { crate = "rustls", wrappers = ["cc-notify"], reason = "TLS only for the cc-notify carer listener (ADR 0011)" },
     { crate = "native-tls", reason = "TLS implies remote connections; FR-05 zero cloud" },
     { crate = "openssl", reason = "TLS implies remote connections; FR-05 zero cloud" },
     # Telemetry and crash reporting
